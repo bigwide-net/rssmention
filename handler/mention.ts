@@ -1,18 +1,21 @@
-// The webmention endpoint: POST /groups/:group/mention or /comments/:feed/mention with source and target
-// (form-encoded or JSON). Synchronous checks reject bad requests with 400; accepted submissions get 201
-// with a status page in Location and are processed asynchronously, one at a time.
+// The webmention endpoints, with source and target (form-encoded or JSON):
+//   POST /groups/:group/comment, /comments/:feed/comment   RFC-4 submissions: new posts and comments
+//   POST /comments/:feed/mention                           mentions of a post of the feed, republished as a link
+// Synchronous checks reject bad requests with 400; accepted submissions get 201 with a status page in
+// Location and are processed asynchronously, one at a time.
 import { getConfig, SpaceConfig } from '../lib/config';
 import { InvalidRequestError, NotFoundError } from '../lib/exceptions';
 import { checkSourceUrl } from '../lib/fetch';
 import { depthOf, newCommentGuid, newPostGuid, parentGuidOf, postGuidOf } from '../lib/ids';
 import { LogContext } from '../lib/log';
-import { checkCommentAllowed, checkFeedPost, checkMentionAllowed, processSubmission, rulesFor } from '../lib/processor';
+import { checkArchivePost, checkCommentAllowed, checkFeedPost, checkMentionAllowed, processSubmission } from '../lib/processor';
 import { enqueue } from '../lib/queue';
 import { IncomingHttpRequest } from '../lib/server-common';
 import { checkGuid, checkUrlParam } from '../lib/params';
 import { getStatus, setStatus } from '../lib/status';
 import {
-    findComment, findMention, findPublishedPost, findSource, postExists, readComments, readMentions, readPostMeta, withGroupLock, writePostMeta,
+    findComment, findInQueue, findMention, findPending, findPublishedPost, findQueuedSource, findSource, postExists, readComments, readMentions, readPostMeta,
+    readQueue, withGroupLock, writePostMeta,
 } from '../lib/storage';
 import { normalizeFeedRef, parseTarget, sourceKey, statusUrl, Target } from '../lib/urls';
 
@@ -36,7 +39,7 @@ async function newGuid(space: SpaceConfig, target: Target): Promise<string> {
     for (let attempt = 0; attempt < 20; attempt++) {
         if (target.kind == 'group') {
             const guid = newPostGuid();
-            if (!(await postExists(space.path, guid)) && !getStatus(space.path, guid)) return guid;
+            if (!(await postExists(space.path, guid)) && !getStatus(space.path, guid) && !(await findInQueue(space.path, guid))) return guid;
         } else {
             const guid = newCommentGuid(target.guid);
             const taken = (await readComments(space.path, target.guid)).some(i => i.id == guid)
@@ -44,6 +47,7 @@ async function newGuid(space: SpaceConfig, target: Target): Promise<string> {
                 || (target.kind == 'post' && space.acceptMentions && (
                     (await readMentions(space.path, target.guid)).some(i => i.id == guid)
                     || (await readMentions(space.path, target.guid, 'failed')).some(i => i.id == guid)))
+                || (await readQueue(space.path)).some(i => i.id == guid)
                 || getStatus(space.path, guid);
             if (!taken) return guid;
         }
@@ -54,7 +58,9 @@ async function newGuid(space: SpaceConfig, target: Target): Promise<string> {
 // Checks that the target exists and accepts a new post, comment or mention. For posts of a
 // feedComments space, the feed is fetched to check that the post exists and allows comments; its
 // metadata is created on the first reply and its link kept up to date.
-async function checkTarget(space: SpaceConfig, target: Target): Promise<void> {
+async function checkTarget(space: SpaceConfig, target: Target, mention: boolean): Promise<void> {
+    if (mention && target.kind != 'post')
+        throw new InvalidRequestError('Mentions can only refer to posts of the feed');
     if (target.kind == 'group') {
         if (!space.acceptPosts)
             throw new InvalidRequestError('This group does not accept new posts');
@@ -68,7 +74,8 @@ async function checkTarget(space: SpaceConfig, target: Target): Promise<void> {
         throw new InvalidRequestError('The target comment does not exist');
     const external = target.kind == 'post' ? target.external : meta?.external;
     if (external) {
-        const result = await checkFeedPost(space, external);
+        const archive = target.kind == 'post' ? target.archive : undefined;
+        const result = archive ? await checkArchivePost(space, archive, external) : await checkFeedPost(space, external);
         if ('failure' in result)
             throw new InvalidRequestError(result.failure.text);
         const externalUrl = result.item.url;
@@ -79,20 +86,25 @@ async function checkTarget(space: SpaceConfig, target: Target): Promise<void> {
                 await writePostMeta(space.path, { ...rest, ...(externalUrl ? { externalUrl } : {}) });
             });
     }
-    // A reply to a post may still become a mention if it doesn't qualify as a comment.
-    const commentFailure = await checkCommentAllowed(space, target.guid);
-    if (!commentFailure) return;
-    if (target.kind == 'post' && space.acceptMentions) {
-        const mentionFailure = await checkMentionAllowed(space, target.guid);
-        if (!mentionFailure) return;
-        if (!space.acceptComments) throw new InvalidRequestError(mentionFailure.text);
-    }
-    throw new InvalidRequestError(commentFailure.text);
+    const failure = mention ? await checkMentionAllowed(space, target.guid) : await checkCommentAllowed(space, target.guid);
+    if (failure) throw new InvalidRequestError(failure.text);
 }
 
-export async function mentionHandler(log: LogContext, event: IncomingHttpRequest) {
+// POST …/comment: RFC-4 submissions of posts and comments.
+export function commentHandler(log: LogContext, event: IncomingHttpRequest) {
+    return submit(log, event, false);
+}
+
+// POST /comments/:feed/mention: mentions of a post of the feed.
+export function mentionHandler(log: LogContext, event: IncomingHttpRequest) {
+    return submit(log, event, true);
+}
+
+async function submit(log: LogContext, event: IncomingHttpRequest, mention: boolean) {
     const config = getConfig();
     const space = getSpace(event);
+    if (mention && !space.acceptMentions)
+        throw new InvalidRequestError('This feed does not accept mentions');
     const source = checkUrlParam(event.body?.source, 'source');
     const target = checkUrlParam(event.body?.target, 'target');
 
@@ -108,20 +120,29 @@ export async function mentionHandler(log: LogContext, event: IncomingHttpRequest
         throw new InvalidRequestError('This source is already being processed');
 
     let guid: string;
-    let mention = false;
     const existing = await findSource(space.path, sourceKey(source));
-    if (existing) {
+    // A source that waits in the moderation queue and was never published: the resubmission replaces it.
+    const queued = existing ? undefined : await findQueuedSource(space.path, sourceKey(source));
+    if (queued) {
+        if ((queued._rssmention.kind == 'mention') != mention)
+            throw new InvalidRequestError(mention ? 'This source was submitted as a comment; send it to the comment endpoint'
+                : 'This source was submitted as a mention; send it to the mention endpoint');
+        if (normalizeFeedRef(queued._rssmention.target, space) != normalizeFeedRef(target, space))
+            throw new InvalidRequestError('An edited submission must keep its target');
+        guid = queued.id;
+    } else if (existing) {
+        // Accepted even if the rules allow neither edits nor deletes: changing notifyReplies is always
+        // allowed (RFC-4), which only shows after fetching the source.
         const mentionItem = parentGuidOf(existing) ? await findMention(space.path, existing) : undefined;
-        mention = !!mentionItem;
-        const rules = rulesFor(space, existing);
-        if (!mention && !rules.allowEdit && !rules.allowDelete)
-            throw new InvalidRequestError('This source has already been submitted');
+        if (!!mentionItem != mention)
+            throw new InvalidRequestError(mention ? 'This source was submitted as a comment; send it to the comment endpoint'
+                : 'This source was submitted as a mention; send it to the mention endpoint');
         const published = mentionItem ?? (parentGuidOf(existing) ? await findComment(space.path, existing) : await findPublishedPost(space.path, existing));
         if (published && normalizeFeedRef(published._rssmention.target, space) != normalizeFeedRef(target, space))
             throw new InvalidRequestError('An edited submission must keep its target');
         guid = existing;
     } else {
-        await checkTarget(space, parsedTarget);
+        await checkTarget(space, parsedTarget, mention);
         guid = await newGuid(space, parsedTarget);
         if (parsedTarget.kind != 'group' && depthOf(guid) > space.comments.maxDepth)
             throw new InvalidRequestError('Maximum comment depth reached');
@@ -132,7 +153,7 @@ export async function mentionHandler(log: LogContext, event: IncomingHttpRequest
     try {
         enqueue(async () => {
             try {
-                await processSubmission({ space, guid, source, target, update: !!existing, ...(mention ? { mention } : {}) });
+                await processSubmission({ space, guid, source, target, update: !!existing, ...(mention ? { mention } : {}), ...(queued ? { queued: true } : {}) });
             } catch (err) {
                 setStatus(space.path, guid, { status: 'failure', code: 'internal', text: 'Internal error while processing the submission' });
                 throw err;
@@ -155,7 +176,9 @@ export async function mentionHandler(log: LogContext, event: IncomingHttpRequest
 
 export async function statusHandler(_log: LogContext, event: IncomingHttpRequest) {
     const space = getSpace(event);
-    const status = getStatus(space.path, checkGuid(event.pathParameters.guid, 'status'));
+    const guid = checkGuid(event.pathParameters.guid, 'status');
+    // Submissions may wait for a moderator longer than statuses are kept in memory.
+    const status = getStatus(space.path, guid) ?? (await findPending(space.path, guid) ? { status: 'pending' } : undefined);
     if (!status)
         throw new NotFoundError('Unknown or expired status');
     return status;

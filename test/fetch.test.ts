@@ -1,6 +1,6 @@
 import http from 'http';
 import { AddressInfo } from 'net';
-import { checkSourceUrl, fetchFeed, MAX_FEED_BYTES } from '../lib/fetch';
+import { checkSourceUrl, fetchFeed, httpRequest, MAX_FEED_BYTES } from '../lib/fetch';
 
 describe('checkSourceUrl()', () => {
     it('accepts http(s) urls with host names', () => {
@@ -66,5 +66,12 @@ describe('fetchFeed()', () => {
             expect((await fetchFeed(`${base}/gone`)).status).toBe(410);
             expect((await fetchFeed(`${base}/nothing`)).status).toBe(404);
         });
+    });
+});
+
+describe('httpRequest()', () => {
+    it('refuses private IP-literal hosts before connecting', async () => {
+        await expect(httpRequest(new URL('https://10.0.0.1/mention'), { method: 'POST', body: 'x' })).rejects.toThrow('not public');
+        await expect(httpRequest(new URL('https://[::1]/'))).rejects.toThrow('not public');
     });
 });

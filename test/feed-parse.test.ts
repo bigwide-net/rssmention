@@ -12,6 +12,24 @@ describe('parseFeed()', () => {
             expect(parseFeed(jsonFeed([{ guid: 'g' }], undefined, { next_url: 'https://a.example/2.json' })).next).toBe('https://a.example/2.json');
             expect(parseFeed(jsonFeed([{ guid: 'g' }], undefined, { next_url: 7 })).next).toBeUndefined();
         });
+
+        it('follows RFC 5005 archives in RSS: prev-archive as the next page, current as the feed file', () => {
+            const rss = (links: string) => `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>x</title>${links}<item><guid>g</guid></item></channel></rss>`;
+            expect(parseFeed(rss('<atom:link rel="prev-archive" href="https://a.example/archive/2.xml"/>')).next).toBe('https://a.example/archive/2.xml');
+            // rel="next" wins
+            expect(parseFeed(rss('<atom:link rel="prev-archive" href="https://a.example/p.xml"/><atom:link rel="next" href="https://a.example/n.xml"/>')).next).toBe('https://a.example/n.xml');
+            expect(parseFeed(rss('<atom:link rel="current" href="https://a.example/feed.xml"/>')).updatesUrl).toBe('https://a.example/feed.xml');
+        });
+
+        it('continues a feed file with RFC-13 archives at the newest archive, and reads updates_url', () => {
+            const archive = { about: 'x', archive_url: 'https://a.example/feed/feed.000002.json', archive_size: 20 };
+            expect(parseFeed(jsonFeed([{ guid: 'g' }], undefined, { _archive: archive })).next).toBe('https://a.example/feed/feed.000002.json');
+            // next_url wins: in an archive it points to the next lower one
+            const inArchive = parseFeed(jsonFeed([{ guid: 'g' }], undefined, {
+                next_url: 'https://a.example/feed/feed.000001.json', _archive: { updates_url: 'https://a.example/feed.json', number: 2 },
+            }));
+            expect(inArchive).toMatchObject({ next: 'https://a.example/feed/feed.000001.json', updatesUrl: 'https://a.example/feed.json' });
+        });
     });
 
     describe('RSS', () => {
@@ -25,13 +43,16 @@ describe('parseFeed()', () => {
             expect(feed.title).toBe('Alice');
             expect(feed.items).toEqual([{
                 guid: 'c1', title: 'Hi', html: '<p>html</p>', markdown: 'md *x*', inReplyTo: 'https://rm.example/groups/g/posts.xml',
-                socialSpec: '@alice.example', authorName: 'Alice', pubDate: date, url: 'https://alice.example/c1', allowComments: undefined,
+                socialSpec: '@alice.example', ownSocialSpec: '@alice.example', authorName: 'Alice', pubDate: date, url: 'https://alice.example/c1',
+                allowComments: undefined, notifyReplies: undefined,
             }]);
+            expect(feed.submissions).toBe(false);
         });
 
         it('inherits the channel socialspec account', () => {
             const feed = parseFeed(rssFeed([{ guid: 'c1', html: 'x' }], '@alice.example'));
-            expect(feed.items[0].socialSpec).toBe('@alice.example');
+            expect(feed.items[0]).toMatchObject({ socialSpec: '@alice.example', ownSocialSpec: undefined });
+            expect(feed.socialSpec).toBe('@alice.example');
         });
 
         it('resolves namespace prefixes by URI', () => {
@@ -39,8 +60,17 @@ describe('parseFeed()', () => {
                 xmlns:r="https://rssmention.bigwide.net/"><channel><title>t</title>
                 <item><guid>g</guid><description>short</description><content:encoded>&lt;p&gt;full&lt;/p&gt;</content:encoded>
                 <s:markdown>md</s:markdown><s:account service="SocialSpec">@x.example</s:account><s:account service="mastodon">@a@b</s:account>
-                <r:commenting><r:allowComments>false</r:allowComments></r:commenting></item></channel></rss>`);
-            expect(feed.items[0]).toMatchObject({ guid: 'g', html: '<p>full</p>', markdown: 'md', socialSpec: '@x.example', allowComments: false });
+                <r:commenting><r:allowComments>false</r:allowComments><r:notifyReplies>false</r:notifyReplies></r:commenting></item></channel></rss>`);
+            expect(feed.items[0]).toMatchObject({ guid: 'g', html: '<p>full</p>', markdown: 'md', socialSpec: '@x.example', allowComments: false, notifyReplies: false });
+        });
+
+        it('reads the commenting flags only as true or false, and whether the feed announces submissions', () => {
+            const feed = parseFeed(`<rss version="2.0" xmlns:rm="https://rssmention.bigwide.net/"><channel><title>t</title>
+                <rm:submissions><rm:url>https://rm.example/mention</rm:url></rm:submissions>
+                <item><guid>g</guid><rm:commenting><rm:allowComments>no</rm:allowComments><rm:notifyReplies>TRUE</rm:notifyReplies></rm:commenting></item>
+                </channel></rss>`);
+            expect(feed.items[0]).toMatchObject({ allowComments: undefined, notifyReplies: true });
+            expect(feed.submissions).toBe(true);
         });
 
         it('ignores elements of unknown namespaces with a source prefix', () => {
@@ -67,11 +97,14 @@ describe('parseFeed()', () => {
                 _source: { accounts: [{ service: 'mastodon', name: '@a@b' }, { service: 'socialspec', name: '@list.example' }] },
                 items: [
                     { id: 1, content_text: 'text', _source: { inReplyTo: { value: 'https://x/', feedUrl: 'https://y/' } } },
-                    { id: 'b', content_html: 'h', _source: { account: { service: 'socialspec', name: '@single.example' } }, _commenting: { allowComments: false } },
+                    { id: 'b', content_html: 'h', _source: { account: { service: 'socialspec', name: '@single.example' } },
+                        _commenting: { allowComments: false, notifyReplies: false } },
                 ],
             }));
-            expect(feed.items[0]).toMatchObject({ guid: '1', text: 'text', inReplyTo: 'https://x/', socialSpec: '@list.example' });
-            expect(feed.items[1]).toMatchObject({ guid: 'b', socialSpec: '@single.example', allowComments: false });
+            expect(feed.items[0]).toMatchObject({ guid: '1', text: 'text', inReplyTo: 'https://x/', socialSpec: '@list.example', ownSocialSpec: undefined });
+            expect(feed.items[1]).toMatchObject({ guid: 'b', socialSpec: '@single.example', ownSocialSpec: '@single.example', allowComments: false, notifyReplies: false });
+            expect(feed).toMatchObject({ socialSpec: '@list.example', submissions: false });
+            expect(parseFeed(jsonFeed([], undefined, { _submissions: { url: 'https://rm.example/mention' } })).submissions).toBe(true);
         });
 
         it('rejects JSON that is not a JSON Feed', () => {

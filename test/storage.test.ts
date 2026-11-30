@@ -46,9 +46,9 @@ describe('storage', () => {
         });
 
         it('keeps logs separate', async () => {
-            await appendToLog(G, 'submissions', item(postId(1)));
-            expect(await readLog(G, 'failed')).toEqual([]);
-            expect(await readLog(G, 'submissions')).toHaveLength(1);
+            await appendToLog(G, 'failed', item(postId(1)));
+            expect(await readLog(G, 'published')).toEqual([]);
+            expect(await readLog(G, 'failed')).toHaveLength(1);
         });
     });
 

@@ -1,0 +1,18 @@
+[Unit]
+Description=rssmention webmention receiver for RSS and JSON Feed
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REMOTE_DIR__
+EnvironmentFile=__REMOTE_DIR__/rssmention.env
+ExecStart=__NODE__ __REMOTE_DIR__/dist/server.js
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rssmention
+
+[Install]
+WantedBy=multi-user.target

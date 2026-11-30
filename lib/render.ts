@@ -4,16 +4,39 @@
 import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } from './config';
 import { SOURCE_ABOUT, StoredItem } from './storage';
 import { stripXmlInvalid } from './sanitize';
-import { FeedFormat, mentionUrl } from './urls';
+import { commentUrl, FeedFormat, mentionUrl, withoutFragment } from './urls';
 
 export const SOURCE_NS = 'http://source.scripting.com/';
 
+// The item a reply answers: its address, and the title of its feed (a post) or its own title (a comment).
+export interface InReplyTo {
+    value: string;
+    feedTitle?: string;
+}
+
 export interface ItemView {
     item: StoredItem;
-    inReplyTo?: (format: FeedFormat) => string;
+    inReplyTo?: (format: FeedFormat) => InReplyTo;
     comments?: { feedUrl: (format: FeedFormat) => string, count: number, total?: number };
     allowComments?: boolean; // posts only
     mention?: boolean; // the item is a mention, republished as a link
+}
+
+// The archives of a feed file (RFC-13 in JSON Feed, RFC 5005 in RSS): the newest archive, the URL
+// template of all archives, and their size.
+export interface ArchivesView {
+    newest: (format: FeedFormat) => string;
+    template: (format: FeedFormat) => string;
+    size: number;
+}
+
+// An archive: the feed file it belongs to, its number, the next older archive, and in the newest
+// archive the index of the next item.
+export interface ArchiveView {
+    feed: (format: FeedFormat) => string;
+    number: number;
+    older?: (format: FeedFormat) => string;
+    nextIndex?: number;
 }
 
 export interface FeedView {
@@ -21,10 +44,12 @@ export interface FeedView {
     title: string;
     description: string;
     url: (format: FeedFormat) => string;
-    prevArchiveUrl?: (format: FeedFormat) => string;
-    isArchive?: boolean;
+    archives?: ArchivesView; // a feed file with archives
+    archive?: ArchiveView; // an archive
     items: ItemView[];
 }
+
+export const ARCHIVE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md';
 
 const POLICY_KEYS: (keyof CommentRules)[] = ['minLength', 'maxLength', 'urlAutoLinking', 'allowStyle', 'allowLinks', 'allowCode', 'allowQuote',
     'allowImages', 'allowTables', 'allowLists', 'allowHeadlines', 'requireSocialSpec', 'title', 'allowEdit', 'allowDelete', 'commentLimit', 'maxDepth'];
@@ -39,54 +64,85 @@ export function policies(rules: SubmissionRules | CommentRules): Record<string, 
 // How mentions are republished: only as a link (with title). RFC-4 would also allow "summary".
 export const MENTION_REPUBLISH = 'link';
 
-// The comments policy, for feeds with threadLimit (the maximum number of comments per post).
-function commentPolicy(space: SpaceConfig) {
-    return { ...policies(space.comments), ...(space.type == 'feed' ? { threadLimit: space.posts.commentLimit } : {}) };
-}
-
 export function submissionsJson(config: Config, space: SpaceConfig) {
     return {
         about: RSSMENTION_NS,
-        url: mentionUrl(config, space),
+        url: commentUrl(config, space),
         ...(space.tos ? { tos: space.tos } : {}),
         policies: {
             ...(space.acceptPosts ? { posts: policies(space.posts) } : {}),
-            ...(space.acceptComments ? { comments: commentPolicy(space) } : {}),
-            ...(space.acceptMentions ? { mentions: { republish: MENTION_REPUBLISH } } : {}),
+            ...(space.acceptComments ? { comments: policies(space.comments) } : {}),
+            ...(space.acceptMentions ? { mentions: { url: mentionUrl(config, space), republish: MENTION_REPUBLISH } } : {}),
         },
         // rssmention always republishes in full; RFC-4 also defines 'summary' and 'no'.
         republish: 'full',
     };
 }
 
+// RFC-4 commenting flags of an item: allowComments of posts, notifyReplies: false of any item.
+function commenting(view: ItemView): Record<string, boolean> {
+    return {
+        ...(view.allowComments !== undefined ? { allowComments: view.allowComments } : {}),
+        ...(view.item._rssmention.notifyReplies === false ? { notifyReplies: false } : {}),
+    };
+}
+
+// RFC-1 inReplyTo in object form: the address, the feed that contains it and a title.
+function inReplyToFields(ref: InReplyTo) {
+    return { feedUrl: withoutFragment(ref.value), ...(ref.feedTitle ? { feedTitle: ref.feedTitle } : {}) };
+}
+
 // ---- JSON Feed ----
 
 function jsonItem(view: ItemView) {
-    const { _rssmention, _source, ...item } = view.item;
+    // Posts, comments and mentions never carry actions (RFC-9), whatever was stored.
+    const { _rssmention, _source, _actions, ...item } = view.item as StoredItem & { _actions?: unknown };
     const source: Record<string, any> = { about: SOURCE_ABOUT };
     if (_source?.markdown) source.markdown = _source.markdown;
     if (_source?.accounts) source.accounts = _source.accounts;
-    if (view.inReplyTo) source.inReplyTo = view.inReplyTo('json');
+    if (view.inReplyTo) {
+        const ref = view.inReplyTo('json');
+        source.inReplyTo = { value: ref.value, ...inReplyToFields(ref) };
+    }
+    const flags = commenting(view);
     if (view.comments)
         source.comments = { feedUrl: view.comments.feedUrl('json'), count: view.comments.count, ...(view.comments.total !== undefined ? { total: view.comments.total } : {}) };
+    const index = _rssmention.index;
     return {
         ...item,
         _source: source,
-        ...(view.allowComments !== undefined ? { _commenting: { about: RSSMENTION_NS, allowComments: view.allowComments } } : {}),
+        ...(index !== undefined ? { _archive: { index } } : {}),
+        ...(Object.keys(flags).length ? { _commenting: { about: RSSMENTION_NS, ...flags } } : {}),
         ...(view.mention ? { _mention: { about: RSSMENTION_NS, republish: MENTION_REPUBLISH } } : {}),
     };
 }
 
+// RFC-13 _archive of a feed file or an archive.
+function archiveJson(feed: FeedView) {
+    const { archives, archive } = feed;
+    if (archives)
+        return { about: ARCHIVE_ABOUT, archive_url: archives.newest('json'), archive_template: archives.template('json'), archive_size: archives.size };
+    if (archive)
+        return { about: ARCHIVE_ABOUT, updates_url: archive.feed('json'), number: archive.number, ...(archive.nextIndex !== undefined ? { next_index: archive.nextIndex } : {}) };
+    return undefined;
+}
+
 export function renderJson(config: Config, feed: FeedView): string {
+    // In a feed file with archives, next_url equals archive_url, for readers that don't know RFC-13.
+    const next = feed.archives?.newest ?? feed.archive?.older;
+    const archive = archiveJson(feed);
     return JSON.stringify({
         version: 'https://jsonfeed.org/version/1.1',
         title: feed.title,
         description: feed.description,
         home_page_url: feed.url('json'),
         feed_url: feed.url('json'),
-        ...(feed.prevArchiveUrl ? { next_url: feed.prevArchiveUrl('json') } : {}),
-        _submissions: submissionsJson(config, feed.space),
+        ...(feed.archive ? { user_comment: `This is an archive of ${feed.archive.feed('json')}. New items appear in the feed at _archive.updates_url, older ones are in the archive at next_url.` } : {}),
+        ...(next ? { next_url: next('json') } : {}),
+        // RFC-13: archives leave out what describes the live feed
+        ...(feed.archive ? {} : { _submissions: submissionsJson(config, feed.space) }),
         ...(feed.space.socialSpec ? { _source: { about: SOURCE_ABOUT, accounts: { socialspec: '@' + feed.space.socialSpec } } } : {}),
+        ...(archive ? { _archive: archive } : {}),
         items: feed.items.map(jsonItem),
     }, null, 1);
 }
@@ -104,6 +160,8 @@ function el(name: string, content: string | undefined, attrs: Record<string, str
 
 function rssItem(view: ItemView): string {
     const item = view.item;
+    const ref = view.inReplyTo?.('xml');
+    const flags = Object.entries(commenting(view));
     const lines = [
         item.title !== undefined ? el('title', item.title) : '',
         item.url ? el('link', item.url) : '',
@@ -113,9 +171,9 @@ function rssItem(view: ItemView): string {
         el('description', item.content_html),
         item._source?.markdown ? el('source:markdown', item._source.markdown) : '',
         item._source?.accounts?.socialspec ? el('source:account', item._source.accounts.socialspec, { service: 'socialspec' }) : '',
-        view.inReplyTo ? el('source:inReplyTo', view.inReplyTo('xml')) : '',
+        ref ? el('source:inReplyTo', ref.value, inReplyToFields(ref)) : '',
         view.comments ? el('source:comments', undefined, { count: view.comments.count, feedUrl: view.comments.feedUrl('xml') }) : '',
-        view.allowComments !== undefined ? `<rm:commenting>${el('rm:allowComments', String(view.allowComments))}</rm:commenting>` : '',
+        flags.length ? `<rm:commenting>${flags.map(([k, v]) => el('rm:' + k, String(v))).join('')}</rm:commenting>` : '',
         view.mention ? el('rm:mention', undefined, { republish: MENTION_REPUBLISH }) : '',
     ];
     return `<item>\n${lines.filter(Boolean).map(l => '  ' + l).join('\n')}\n</item>`;
@@ -124,11 +182,11 @@ function rssItem(view: ItemView): string {
 function rssSubmissions(config: Config, space: SpaceConfig): string {
     const policy = (type: string, rules: Record<string, string | number | boolean>) => el('rm:policies', undefined, { type, ...rules });
     return ['<rm:submissions>',
-        '  ' + el('rm:url', mentionUrl(config, space)),
+        '  ' + el('rm:url', commentUrl(config, space)),
         space.tos ? '  ' + el('rm:tos', space.tos) : '',
         space.acceptPosts ? '  ' + policy('posts', policies(space.posts)) : '',
-        space.acceptComments ? '  ' + policy('comments', commentPolicy(space)) : '',
-        space.acceptMentions ? '  ' + policy('mentions', { republish: MENTION_REPUBLISH }) : '',
+        space.acceptComments ? '  ' + policy('comments', policies(space.comments)) : '',
+        space.acceptMentions ? '  ' + policy('mentions', { url: mentionUrl(config, space), republish: MENTION_REPUBLISH }) : '',
         '  ' + el('rm:republish', 'full'),
         '</rm:submissions>'].filter(Boolean).join('\n');
 }
@@ -145,11 +203,14 @@ export function renderRss(config: Config, feed: FeedView): string {
         el('link', feed.url('xml')),
         el('description', feed.description),
         el('atom:link', undefined, { rel: 'self', href: feed.url('xml'), type: 'application/rss+xml' }),
-        el('atom:link', undefined, { rel: 'webmention', href: mentionUrl(config, feed.space) }),
-        feed.prevArchiveUrl ? el('atom:link', undefined, { rel: 'prev-archive', href: feed.prevArchiveUrl('xml') }) : '',
-        feed.isArchive ? '<fh:archive/>' : '',
+        el('atom:link', undefined, { rel: 'webmention', href: commentUrl(config, feed.space) }),
+        // RFC 5005: the feed file links the newest archive, each archive the feed file and the next older archive
+        feed.archives ? el('atom:link', undefined, { rel: 'prev-archive', href: feed.archives.newest('xml') }) : '',
+        feed.archive ? el('atom:link', undefined, { rel: 'current', href: feed.archive.feed('xml') }) : '',
+        feed.archive?.older ? el('atom:link', undefined, { rel: 'prev-archive', href: feed.archive.older('xml') }) : '',
+        feed.archive ? '<fh:archive/>' : '',
         feed.space.socialSpec ? el('source:account', '@' + feed.space.socialSpec, { service: 'socialspec' }) : '',
-        rssSubmissions(config, feed.space),
+        feed.archive ? '' : rssSubmissions(config, feed.space),
         ...feed.items.map(rssItem),
     ].filter(Boolean).join('\n');
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +

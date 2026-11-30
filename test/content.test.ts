@@ -18,6 +18,22 @@ function failure(input: Parameters<typeof processContent>[0], r = rules) {
 }
 
 describe('processContent()', () => {
+    describe('RFC-9 action fallbacks', () => {
+        it('drops elements with the class without-extension-actions and their content, silently', () => {
+            expect(ok({ html: '<p>Hello</p><p class="without-extension-actions">Click <a href="https://x.example/approve">approve</a></p>' })).toBe('<p>Hello</p>');
+            expect(ok({ html: '<p>Hi <span class="note without-extension-actions">a <em>b</em> <span>c</span></span>there</p>' })).toBe('<p>Hi there</p>');
+            expect(ok({ html: '<p>A<br class="without-extension-actions">B<img class="without-extension-actions" src="https://x.example/i.png"></p>' })).toBe('<p>AB</p>');
+        });
+
+        it('drops forbidden elements inside them instead of rejecting the submission', () => {
+            expect(ok({ html: '<p>Hello</p><div class="without-extension-actions"><form action="https://x.example/"><button>Approve</button></form></div>' })).toBe('<p>Hello</p>');
+        });
+
+        it('keeps other classes', () => {
+            expect(ok({ html: '<p>Hello <em class="without-extension">there</em></p>' })).toContain('there');
+        });
+    });
+
     describe('minLength', () => {
         const min = { ...rules, minLength: 10 };
 

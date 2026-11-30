@@ -1,17 +1,20 @@
-// Asynchronous processing of accepted webmentions: fetch the source, validate, moderate, publish.
+// Asynchronous processing of accepted webmentions: fetch the source, validate, moderate, then publish or
+// put into the moderation queue, where moderators approve or reject it.
 import { getConfig, SpaceConfig, SubmissionRules } from './config';
 import { decodeEntities, escapeHtml, MAX_TITLE_LENGTH, MAX_URL_LENGTH, processContent, processTitle } from './content';
 import { FeedParseError, findSourceItem, parseFeed, SourceFeed, SourceItem } from './feed-parse';
 import { fetchFeed } from './fetch';
-import { depthOf, isPostGuid, parentGuidOf, postGuidOf } from './ids';
+import { depthOf, parentGuidOf, postGuidOf } from './ids';
 import { log as rootLog } from './log';
-import { moderate } from './moderation';
+import { autoApproves, ModeratedSubmission, ModerationRating, rateSubmission } from './moderation';
+import { notifyPublished } from './notify';
 import { cleanLine, httpUrl, MAX_FAILED_CONTENT_LENGTH, MAX_FAILURE_TEXT_LENGTH, MAX_NAME_LENGTH, quote, truncate } from './sanitize';
 import { time } from './server-common';
 import { setStatus } from './status';
 import {
     addFailedComment, addFailedMention, addPublishedComment, addPublishedMention, appendToLog, deleteCommentTree, deleteMention, deletePost,
-    findComment, readPostMeta, setSource, SOURCE_ABOUT, StoredItem, updateComment, updateMention, updatePublishedPost, withGroupLock, writePostMeta,
+    findComment, findPending, findPublishedPost, isReview, putInQueue, putReviewInQueue, readPostMeta, removeFromQueue, SentMention, setSource, SOURCE_ABOUT, StoredItem, updateComment,
+    updateMention, updatePublishedPost, withGroupLock, writePostMeta,
 } from './storage';
 import { encodeGuid, itemUrl, normalizeFeedRef } from './urls';
 
@@ -31,8 +34,10 @@ export interface Submission {
     target: string;
     // true if the source was submitted before: the published item is updated or deleted
     update: boolean;
-    // for updates: the published item is a mention
+    // sent to the mention endpoint
     mention?: boolean;
+    // the source waits in the moderation queue: the resubmission replaces it there
+    queued?: boolean;
 }
 
 export interface Failure {
@@ -40,7 +45,7 @@ export interface Failure {
     text: string;
 }
 
-export const processorDeps = { fetchFeed, moderate };
+export const processorDeps = { fetchFeed, rate: rateSubmission };
 
 const log = rootLog.sub('processor');
 
@@ -134,6 +139,7 @@ export function buildItem(space: SpaceConfig, sub: Submission, src: SourceItem, 
             submittedAt: submittedAt.toISOString(),
             ...(sub.update ? { edit: true } : {}),
             ...(src.allowComments !== undefined ? { allowComments: src.allowComments } : {}),
+            ...(src.notifyReplies === false ? { notifyReplies: false as const } : {}),
         },
     };
     const failed = (code: string, text: string) => ({ item, failure: { code, text } });
@@ -235,9 +241,10 @@ function mentionModerationText(item: StoredItem, src: SourceItem): string {
 
 /**
  * Finds a post of a feedComments space in its feed (following pagination). The feeds are tried in order
- * until one can be read. Returns the post's feed item, or a failure if it does not exist or is closed.
+ * until one can be read. Returns the post's feed item and the feed file, or a failure if the post does
+ * not exist or is closed.
  */
-export async function checkFeedPost(space: SpaceConfig, externalGuid: string): Promise<{ item: SourceItem } | { failure: Failure }> {
+export async function checkFeedPost(space: SpaceConfig, externalGuid: string): Promise<{ item: SourceItem, feed: SourceFeed } | { failure: Failure }> {
     let lastProblem = 'The feed could not be read';
     for (const feedUrl of space.feeds ?? []) {
         let feed;
@@ -258,9 +265,38 @@ export async function checkFeedPost(space: SpaceConfig, externalGuid: string): P
             return { failure: { code: 'target-gone', text: 'The target post does not exist in its feed' } };
         }
         if (found.item.allowComments === false) return { failure: { code: 'comments-disabled', text: 'Comments are disabled for this post' } };
-        return { item: found.item };
+        return { item: found.item, feed };
     }
     return { failure: { code: 'target-unavailable', text: lastProblem } };
+}
+
+/**
+ * Finds a post of a feedComments space in an archive of its feed (RFC-13, or RFC 5005 in RSS): the
+ * archive must name one of the space's feeds, on its own host, as its feed file (updates_url, current).
+ */
+export async function checkArchivePost(space: SpaceConfig, archiveUrl: string, externalGuid: string): Promise<{ item: SourceItem, feed: SourceFeed } | { failure: Failure }> {
+    let feed;
+    try {
+        const res = await processorDeps.fetchFeed(archiveUrl);
+        if (res.status < 200 || res.status >= 300)
+            return { failure: { code: 'target-unavailable', text: `The archive ${archiveUrl} returned HTTP ${res.status}` } };
+        feed = parseFeed(res.body);
+    } catch (err: any) {
+        return { failure: { code: 'target-unavailable', text: `The archive ${archiveUrl} could not be read: ${err.message}` } };
+    }
+    let updates: URL | undefined;
+    try {
+        updates = feed.updatesUrl ? new URL(feed.updatesUrl) : undefined;
+    } catch {
+        // not a URL: not an archive of the feed
+    }
+    if (updates) updates.hash = '';
+    if (!updates || updates.host != new URL(archiveUrl).host || !space.feeds!.includes(updates.href))
+        return { failure: { code: 'target-unavailable', text: `${archiveUrl} is not an archive of ${space.feeds![0]}` } };
+    const item = feed.items.find(i => i.guid == externalGuid);
+    if (!item) return { failure: { code: 'target-gone', text: 'The target post does not exist in the archive' } };
+    if (item.allowComments === false) return { failure: { code: 'comments-disabled', text: 'Comments are disabled for this post' } };
+    return { item, feed };
 }
 
 // Checks whether a new comment may still be added (the post or comment may have changed since acceptance).
@@ -273,10 +309,8 @@ export async function checkCommentAllowed(space: SpaceConfig, parentGuid: string
     if (!meta.allowComments) return { code: 'comments-disabled', text: 'Comments are disabled for this post' };
     if (depthOf(parentGuid) + 1 > space.comments.maxDepth)
         return { code: 'max-depth', text: `Comments can be nested at most ${space.comments.maxDepth} levels deep` };
-    if (meta.total >= space.posts.commentLimit)
-        return { code: 'comment-limit', text: `The post has reached its limit of ${space.posts.commentLimit} comments` };
-    if (parentGuid != meta.guid && (meta.counts[parentGuid] ?? 0) >= space.comments.commentLimit)
-        return { code: 'comment-limit', text: `The comment has reached its limit of ${space.comments.commentLimit} replies` };
+    if (meta.total >= space.comments.commentLimit)
+        return { code: 'comment-limit', text: `The post has reached its limit of ${space.comments.commentLimit} comments` };
     return undefined;
 }
 
@@ -292,8 +326,8 @@ export async function checkMentionAllowed(space: SpaceConfig, postGuid: string):
 }
 
 // What is kept of a failed submission. Items that failed validation may contain anything the source
-// sent (up to the feed size limit), so their content is cut. Items that failed moderation passed
-// validation and are kept complete, because the admin may approve and publish them.
+// sent (up to the feed size limit), so their content is cut. Items that a moderator rejected passed
+// validation and are kept complete.
 function boundFailedItem(item: StoredItem, failure: Failure): StoredItem {
     if (failure.code.startsWith('moderation-')) return item;
     const { _source, ...rest } = item;
@@ -319,15 +353,19 @@ async function recordFailure(space: SpaceConfig, item: StoredItem, fullFailure: 
 
 /**
  * Publishes a validated item: adds a new post, comment or mention, or replaces the published version.
- * Must be called inside withGroupLock. Returns the publication date, or a failure if the target is gone or full.
+ * Must be called inside withGroupLock. Returns the publication date and, for a replaced item, the
+ * RFC-11 mentions sent for its previous version, or a failure if the target is gone or full.
  */
-export async function publishItem(space: SpaceConfig, item: StoredItem): Promise<{ failure: Failure } | { pubDate: string }> {
+export async function publishItem(space: SpaceConfig, item: StoredItem): Promise<{ failure: Failure } | { pubDate: string, previous?: SentMention[] }> {
     const parent = parentGuidOf(item.id);
     const now = time.now().toISOString();
     let pubDate = item.date_published;
+    let previous: SentMention[] | undefined;
     const replace = (old: StoredItem) => {
         pubDate = old.date_published;
-        return { ...item, date_published: old.date_published, date_modified: now };
+        previous = old._rssmention.mentioned;
+        const index = old._rssmention.index;
+        return { ...item, date_published: old.date_published, date_modified: now, ...(index !== undefined ? { _rssmention: { ...item._rssmention, index } } : {}) };
     };
     if (item._rssmention.kind == 'mention') {
         const replaced = await updateMention(space.path, item.id, replace);
@@ -354,17 +392,19 @@ export async function publishItem(space: SpaceConfig, item: StoredItem): Promise
         }
     }
     await setSource(space.path, new URL(item._rssmention.source).href, item.id);
-    return { pubDate };
+    return { pubDate, ...(previous ? { previous } : {}) };
 }
 
-// The public URL of a published item: its feed plus #guid.
+// The public URL of a published item: its feed plus #guid; for a group post its RFC-13 archive plus #guid.
 export async function publishedItemUrl(space: SpaceConfig, guid: string): Promise<string> {
-    const external = space.type == 'feed' ? (await readPostMeta(space.path, postGuidOf(guid)))?.external : undefined;
-    return itemUrl(getConfig(), space, guid, 'json', external);
+    const meta = await readPostMeta(space.path, postGuidOf(guid));
+    return itemUrl(getConfig(), space, guid, 'json', meta?.external, meta?.archive);
 }
 
+// Deletes a published item, and its version that waits in the moderation queue, if any.
 async function deleteItem(space: SpaceConfig, guid: string, mention: boolean): Promise<void> {
     await withGroupLock(space.path, async () => {
+        await removeFromQueue(space.path, i => i.id == guid);
         if (mention) await deleteMention(space.path, guid);
         else if (parentGuidOf(guid)) await deleteCommentTree(space.path, guid);
         else await deletePost(space.path, guid);
@@ -372,24 +412,124 @@ async function deleteItem(space: SpaceConfig, guid: string, mention: boolean): P
     setStatus(space.path, guid, { status: 'deleted' });
 }
 
+// Removes a submission that was never published from the moderation queue, when its source is gone.
+async function withdrawQueued(space: SpaceConfig, guid: string): Promise<void> {
+    await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == guid));
+    setStatus(space.path, guid, { status: 'deleted' });
+}
+
+// What auto-moderation learns about a submission.
+function moderatedSubmission(item: StoredItem, src: SourceItem): ModeratedSubmission {
+    const kind = item._rssmention.kind;
+    return {
+        kind,
+        text: kind == 'mention' ? mentionModerationText(item, src) : item._source?.markdown ?? item.content_html,
+        ...(item.title ? { title: item.title } : {}),
+        ...(item.authors?.[0] ? { author: item.authors[0].name } : {}),
+        ...(item._source?.accounts?.socialspec ? { account: item._source.accounts.socialspec } : {}),
+        ...(item.url ? { url: item.url } : {}),
+    };
+}
+
+// Whether a validated submission is published at once, as the space's moderation mode decides.
+async function moderate(space: SpaceConfig, item: StoredItem, src: SourceItem): Promise<{ publish: boolean, rating?: ModerationRating }> {
+    const mode = space.moderation.mode;
+    if (mode == 'auto') return { publish: true };
+    if (mode == 'manual') return { publish: false };
+    const rating = await processorDeps.rate(space, moderatedSubmission(item, src));
+    return { publish: autoApproves(space, rating), ...(rating ? { rating } : {}) };
+}
+
+// Puts a validated submission into the moderation queue: its status is `pending` (RFC-4).
+async function queueSubmission(space: SpaceConfig, item: StoredItem): Promise<void> {
+    if (!await withGroupLock(space.path, () => putInQueue(space.path, item)))
+        return recordFailure(space, item, { code: 'moderation-queue-full', text: 'Too many submissions are waiting for a moderator; please try again later' });
+    setStatus(space.path, item.id, { status: 'pending' });
+    log.info('Queued {0} for moderation', item.id);
+}
+
+export type ModerationOutcome =
+    | { status: 'not-found' }
+    | { status: 'success', pubDate: string, pubUrl: string }
+    | { status: 'failure', failure: Failure };
+
 /**
- * Decides whether a new reply is published as comment or as mention, and validates it. A reply to a
- * post of a feed that accepts mentions becomes a mention if it does not qualify as a comment. If it
- * qualifies as neither, the comment's failure is reported if the item has inReplyTo (it was meant as
- * a comment), the mention's otherwise.
+ * Publishes a submission from the moderation queue. `by` is the moderator's domain, or "admin". The
+ * submission fails if its target is gone or full by now.
  */
+export async function approveSubmission(space: SpaceConfig, guid: string, by: string): Promise<ModerationOutcome> {
+    const result = await withGroupLock(space.path, async () => {
+        const queued = await findPending(space.path, guid);
+        if (!queued) return undefined;
+        await removeFromQueue(space.path, i => i.id == guid);
+        const item = { ...queued, _rssmention: { ...queued._rssmention, approvedBy: by } };
+        return { item, published: await publishItem(space, item) };
+    });
+    if (!result) return { status: 'not-found' };
+    const { item, published } = result;
+    if ('failure' in published) {
+        await recordFailure(space, item, published.failure);
+        return { status: 'failure', failure: published.failure };
+    }
+    const isMention = item._rssmention.kind == 'mention';
+    const pubUrl = await publishedItemUrl(space, guid);
+    setStatus(space.path, guid, { status: 'success', pubDate: published.pubDate, pubUrl, ...(isMention ? { kind: 'mention' as const } : {}) });
+    log.info('{0} approved {1}', by, guid);
+    if (!isMention) notifyPublished(space, guid, published.previous);
+    return { status: 'success', pubDate: published.pubDate, pubUrl };
+}
+
+/**
+ * Rejects an entry of the moderation queue, and tells its author `reason` on the status page (RFC-4
+ * `moderation-rejected`). A waiting submission is dropped; a published earlier version stays. A published
+ * item under review is removed from the site, with all replies to it. Returns false if the entry isn't in
+ * the queue.
+ */
+export async function rejectSubmission(space: SpaceConfig, guid: string, by: string, reason?: string): Promise<boolean> {
+    const [entry] = await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == guid));
+    if (!entry) return false;
+    const { reviewUrl, ...internal } = entry._rssmention;
+    if (reviewUrl !== undefined) await deleteItem(space, guid, internal.kind == 'mention');
+    await recordFailure(space, { ...entry, _rssmention: { ...internal, rejectedBy: by } },
+        { code: 'moderation-rejected', text: reason || `A moderator ${reviewUrl !== undefined ? 'removed' : 'rejected'} the submission` });
+    log.info('{0} {1} {2}', by, reviewUrl !== undefined ? 'removed' : 'rejected', guid);
+    return true;
+}
+
+// Dismisses a published item under review: it stays. Returns false if it isn't in the queue.
+export async function dismissReview(space: SpaceConfig, guid: string, by: string): Promise<boolean> {
+    const removed = await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == guid && isReview(i)));
+    if (removed.length) log.info('{0} dismissed {1}', by, guid);
+    return !!removed.length;
+}
+
+// True if a resubmitted post or comment differs from the published one in nothing but notifyReplies.
+function sameExceptNotifyReplies(published: StoredItem, item: StoredItem): boolean {
+    return published.title == item.title && published.url == item.url && published.content_html == item.content_html
+        && published._source?.markdown == item._source?.markdown && published._source?.accounts?.socialspec == item._source?.accounts?.socialspec
+        && published.authors?.[0]?.name == item.authors?.[0]?.name && published._rssmention.allowComments == item._rssmention.allowComments
+        && !published._rssmention.replacedByAdmin;
+}
+
+// Applies the notifyReplies of a resubmission to the published item, without moderation (RFC-4).
+async function updateNotifyReplies(space: SpaceConfig, published: StoredItem, item: StoredItem): Promise<void> {
+    const notifyReplies = item._rssmention.notifyReplies;
+    if (published._rssmention.notifyReplies !== notifyReplies) {
+        const update = (old: StoredItem): StoredItem => {
+            const { notifyReplies: _old, ...internal } = old._rssmention;
+            return { ...old, _rssmention: { ...internal, ...(notifyReplies === false ? { notifyReplies } : {}) } };
+        };
+        await withGroupLock(space.path, () => parentGuidOf(item.id) ? updateComment(space.path, item.id, update) : updatePublishedPost(space.path, item.id, update));
+    }
+    setStatus(space.path, item.id, { status: 'success', pubDate: published.date_published, pubUrl: await publishedItemUrl(space, item.id) });
+    log.info('Updated notifyReplies of {0}', item.id);
+}
+
+// Validates the source item as a mention (sent to the mention endpoint) or as a post or comment.
 async function classify(space: SpaceConfig, sub: Submission, src: SourceItem, submittedAt: Date): Promise<{ item: StoredItem, failure?: Failure }> {
-    const parent = parentGuidOf(sub.guid);
-    const mentionPossible = space.acceptMentions && !!parent && isPostGuid(parent);
-    if (!sub.mention && (sub.update || !mentionPossible)) return buildItem(space, sub, src, submittedAt);
-    const meta = await readPostMeta(space.path, parent!);
-    const mention = () => buildMention(space, sub, src, submittedAt, { external: meta?.external ?? '', url: meta?.externalUrl });
-    if (sub.mention) return mention();
-    const comment = space.acceptComments ? buildItem(space, sub, src, submittedAt) : undefined;
-    if (comment && !comment.failure) return comment;
-    const m = mention();
-    if (!m.failure || !comment || !src.inReplyTo) return m;
-    return comment;
+    if (!sub.mention) return buildItem(space, sub, src, submittedAt);
+    const meta = await readPostMeta(space.path, parentGuidOf(sub.guid)!);
+    return buildMention(space, sub, src, submittedAt, { external: meta?.external ?? '', url: meta?.externalUrl });
 }
 
 export async function processSubmission(sub: Submission): Promise<void> {
@@ -406,7 +546,10 @@ export async function processSubmission(sub: Submission): Promise<void> {
             source: sub.source, target: sub.target, submittedAt: submittedAt.toISOString(), ...(sub.update ? { edit: true } : {}),
         },
     };
-    const fail = (failure: Failure, item = placeholder) => recordFailure(space, item, failure);
+    const fail = async (failure: Failure, item = placeholder) => {
+        if (sub.queued) await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == sub.guid));
+        return recordFailure(space, item, failure);
+    };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
 
     let res;
@@ -415,6 +558,8 @@ export async function processSubmission(sub: Submission): Promise<void> {
     } catch (err: any) {
         return fail({ code: 'fetch-failed', text: err.message });
     }
+    if ((res.status == 404 || res.status == 410) && sub.queued)
+        return withdrawQueued(space, sub.guid);
     if ((res.status == 404 || res.status == 410) && sub.update && mayDelete)
         return deleteItem(space, sub.guid, !!sub.mention);
     if (res.status < 200 || res.status >= 300)
@@ -434,31 +579,41 @@ export async function processSubmission(sub: Submission): Promise<void> {
     const found = first ? { item: first } : fragment ? await searchPages(sub.source, feed, f => f.items.find(i => i.guid == fragment)) : { complete: true };
     const src = found.item;
     if (!src) {
+        if (sub.queued && 'complete' in found && found.complete) return withdrawQueued(space, sub.guid);
         if (sub.update && mayDelete && 'complete' in found && found.complete) return deleteItem(space, sub.guid, !!sub.mention);
         return fail({ code: 'item-not-found', text: 'The item was not found in the source feed' });
     }
-    if (sub.update && !mayEdit)
-        return fail({ code: 'edit-not-allowed', text: 'Editing is not allowed in this group' });
-
     const { item, failure } = await classify(space, sub, src, submittedAt);
+    if (sub.update && !sub.mention) {
+        // Changing notifyReplies alone is always allowed, and needs no moderation (RFC-4).
+        const published = parentGuidOf(sub.guid) ? await findComment(space.path, sub.guid) : await findPublishedPost(space.path, sub.guid);
+        if (published && !failure && sameExceptNotifyReplies(published, item)) return updateNotifyReplies(space, published, item);
+        if (!mayEdit) return fail({ code: 'edit-not-allowed', text: 'Editing is not allowed here; only notifyReplies can be changed' });
+    }
     if (failure) {
         // A mention that no longer refers to the post is withdrawn.
-        if (sub.mention && failure.code == 'mention-missing') return deleteItem(space, sub.guid, true);
+        if (sub.update && sub.mention && failure.code == 'mention-missing') return deleteItem(space, sub.guid, true);
+        if (sub.queued && sub.mention && failure.code == 'mention-missing') return withdrawQueued(space, sub.guid);
         return fail(failure, item);
     }
 
-    if (!parentGuidOf(sub.guid))
-        await withGroupLock(space.path, () => appendToLog(space.path, 'submissions', item));
-
     const isMention = item._rssmention.kind == 'mention';
-    const moderationText = isMention ? mentionModerationText(item, src) : [item.title, src.markdown ?? item.content_html].filter(Boolean).join('\n\n');
-    const moderation = await processorDeps.moderate(space, moderationText);
-    if (!moderation.ok) return fail({ code: moderation.code, text: moderation.text }, item);
+    const { publish, rating } = await moderate(space, item, src);
+    if (rating) item._rssmention.moderation = rating;
+    if (!publish) return queueSubmission(space, item);
 
-    const published = await withGroupLock(space.path, () => publishItem(space, item));
-    if ('failure' in published) return fail(published.failure, item);
-    setStatus(space.path, sub.guid, {
-        status: 'success', pubDate: published.pubDate, pubUrl: await publishedItemUrl(space, sub.guid), ...(isMention ? { kind: 'mention' } : {}),
+    const result = await withGroupLock(space.path, async () => {
+        const published = await publishItem(space, item);
+        if ('failure' in published) return { published };
+        const pubUrl = await publishedItemUrl(space, sub.guid);
+        // An earlier version that waits for a moderator is outdated now.
+        await removeFromQueue(space.path, i => i.id == sub.guid);
+        if (space.moderation.review) await putReviewInQueue(space.path, item, pubUrl);
+        return { published, pubUrl };
     });
+    const { published, pubUrl } = result;
+    if ('failure' in published) return fail(published.failure, item);
+    setStatus(space.path, sub.guid, { status: 'success', pubDate: published.pubDate, pubUrl: pubUrl!, ...(isMention ? { kind: 'mention' } : {}) });
     log.info('Published {0}{1}', sub.guid, isMention ? ' (mention)' : '');
+    if (!isMention) notifyPublished(space, sub.guid, published.previous);
 }

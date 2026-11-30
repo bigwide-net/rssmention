@@ -2,17 +2,18 @@
 import { SpaceConfig } from '../lib/config';
 import { MAX_TITLE_LENGTH, textToHtml } from '../lib/content';
 import { InvalidRequestError, NotFoundError } from '../lib/exceptions';
-import { externalPostGuid, isPostGuid, parentGuidOf, postGuidOf } from '../lib/ids';
+import { externalPostGuid, isPostGuid, parentGuidOf } from '../lib/ids';
 import { LogContext } from '../lib/log';
-import { publishedItemUrl, publishItem } from '../lib/processor';
+import { notifyPublished } from '../lib/notify';
+import { approveSubmission, dismissReview, rejectSubmission } from '../lib/processor';
 import { authenticateBearer, IncomingHttpRequest, time } from '../lib/server-common';
 import { checkBoolean, checkExternalGuid, checkGuid, checkOptionalLine, checkOptionalPositiveInt, checkPathName, checkPostGuid, checkText } from '../lib/params';
-import { setStatus } from '../lib/status';
 import {
-    deleteCommentTree, deleteMention, deletePost, findComment, findInLog, findMention, findPublishedPost, listArchives, LogKind, readComments, readLog,
-    readMentions, readPostMeta, StoredItem, updateComment, updatePublishedPost, withGroupLock, writePostMeta,
+    deleteCommentTree, deleteMention, deletePost, findComment, findMention, findPublishedPost, listArchives, readComments, readLog,
+    readMentions, readPostMeta, readQueue, StoredItem, updateComment, updatePublishedPost, withGroupLock, writePostMeta,
 } from '../lib/storage';
 import { getSpace } from './mention';
+import { MAX_REASON_LENGTH } from './queue';
 
 export const MAX_REPLACEMENT_LENGTH = 10000;
 
@@ -27,10 +28,11 @@ async function findPublished(space: SpaceConfig, guid: string): Promise<StoredIt
     return (await findComment(space.path, guid)) ?? (await findMention(space.path, guid));
 }
 
-// GET /groups/:group/admin/:log?archive=<n> with log = submissions | failed | published
+// GET …/admin/:log?archive=<n> with log = submissions (the moderation queue) | failed | published
 export async function listLogHandler(_log: LogContext, event: IncomingHttpRequest) {
     const space = authenticate(event);
-    const kind = checkPathName<LogKind>(event.pathParameters.log, 'log', ['submissions', 'failed', 'published']);
+    const kind = checkPathName(event.pathParameters.log, 'log', ['submissions', 'failed', 'published'] as const);
+    if (kind == 'submissions') return { items: await readQueue(space.path) };
     const archive = checkOptionalPositiveInt(event.queryStringParameters.archive, 'archive');
     return {
         items: await readLog(space.path, kind, archive),
@@ -109,6 +111,7 @@ export async function replaceItemHandler(_log: LogContext, event: IncomingHttpRe
     const updated = await withGroupLock(space.path, () =>
         parentGuidOf(guid) ? updateComment(space.path, guid, replace) : updatePublishedPost(space.path, guid, replace));
     if (!updated) throw new NotFoundError('Item not found');
+    notifyPublished(space, guid, updated._rssmention.mentioned);
     return { guid, replaced: true };
 }
 
@@ -129,23 +132,30 @@ export async function deleteItemHandler(_log: LogContext, event: IncomingHttpReq
     });
 }
 
-// POST /groups/:group/admin/items/:guid/approve — publishes a submission (or mention) that failed moderation.
+// POST …/admin/items/:guid/approve — publishes a submission from the moderation queue.
 export async function approveItemHandler(_log: LogContext, event: IncomingHttpRequest) {
     const space = authenticate(event);
     const guid = checkGuid(event.pathParameters.guid, 'item');
-    const parent = parentGuidOf(guid);
-    const failed = parent
-        ? (await readComments(space.path, parent, 'failed')).find(i => i.id == guid)
-            ?? (parent == postGuidOf(guid) ? (await readMentions(space.path, parent, 'failed')).find(i => i.id == guid) : undefined)
-        : await findInLog(space.path, 'failed', guid);
-    if (!failed) throw new NotFoundError('Failed submission not found');
-    if (!failed._rssmention.failure?.code.startsWith('moderation-'))
-        throw new InvalidRequestError('Only submissions that failed moderation can be approved');
-    const { failure: _f, ...internal } = failed._rssmention;
-    const item: StoredItem = { ...failed, _rssmention: { ...internal, approved: true } };
-    const published = await withGroupLock(space.path, () => publishItem(space, item));
-    if ('failure' in published) throw new InvalidRequestError(published.failure.text);
-    const pubUrl = await publishedItemUrl(space, guid);
-    setStatus(space.path, guid, { status: 'success', pubDate: published.pubDate, pubUrl, ...(item._rssmention.kind == 'mention' ? { kind: 'mention' as const } : {}) });
-    return { guid, status: 'success', pubDate: published.pubDate, pubUrl };
+    const outcome = await approveSubmission(space, guid, 'admin');
+    if (outcome.status == 'not-found') throw new NotFoundError('The submission is not in the moderation queue');
+    if (outcome.status == 'failure') throw new InvalidRequestError(outcome.failure.text);
+    return { guid, status: 'success', pubDate: outcome.pubDate, pubUrl: outcome.pubUrl };
+}
+
+// POST …/admin/items/:guid/reject {reason?} — rejects a submission in the moderation queue, or removes a
+// published item under review.
+export async function rejectItemHandler(_log: LogContext, event: IncomingHttpRequest) {
+    const space = authenticate(event);
+    const guid = checkGuid(event.pathParameters.guid, 'item');
+    const reason = checkOptionalLine(event.body?.reason, 'reason', MAX_REASON_LENGTH);
+    if (!await rejectSubmission(space, guid, 'admin', reason)) throw new NotFoundError('The submission is not in the moderation queue');
+    return { guid, status: 'rejected' };
+}
+
+// POST …/admin/items/:guid/dismiss — keeps a published item under review.
+export async function dismissItemHandler(_log: LogContext, event: IncomingHttpRequest) {
+    const space = authenticate(event);
+    const guid = checkGuid(event.pathParameters.guid, 'item');
+    if (!await dismissReview(space, guid, 'admin')) throw new NotFoundError('The item is not in the moderation queue for review');
+    return { guid, status: 'dismissed' };
 }

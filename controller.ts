@@ -8,9 +8,13 @@ import { IncomingHttpRequest, RawResponse } from './lib/server-common';
 import { log as rootLog, LogContext } from './lib/log';
 import { Config, getConfig, setConfig } from './lib/config';
 import { startStatusCleanup } from './lib/status';
-import { mentionHandler, statusHandler } from './handler/mention';
+import { commentHandler, mentionHandler, statusHandler } from './handler/mention';
 import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, feedPostRepliesHandler, postsFeedHandler, submissionsHandler } from './handler/feeds';
-import { approveItemHandler, deleteItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, replaceItemHandler, setCommentingHandler } from './handler/admin';
+import {
+    approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
+} from './handler/admin';
+import { forumHomepageHandler, forumIconHandler, hostMetaHandler } from './handler/forum';
+import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
 function convertHeaders(headers: QueryString.ParsedQs | Record<string, any>): Record<string, string> {
     const result: Record<string, string> = {};
@@ -60,7 +64,7 @@ export function wrapHandlerExpress(f: (log: LogContext, event: IncomingHttpReque
                 ...((err instanceof HttpError && err.extraData) ? err.extraData : {}),
                 ...(process.env.DEBUG == 'true' ? { stack: err.stack } : {}),
             };
-            res.set(headers).status(status).json(body);
+            res.set({ ...headers, ...(err instanceof HttpError ? err.headers : {}) }).status(status).json(body);
         }
         finally {
             log.close();
@@ -75,7 +79,8 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.use(express.urlencoded({ extended: false, limit: '16kb' }));
     app.use(express.json({ limit: '64kb' }));
     // Feeds and status pages are public and read by web clients; no credentials are involved.
-    app.use(cors({ origin: '*', exposedHeaders: ['Location', 'Link'] }));
+    // WWW-Authenticate: readers learn from it that the moderation queue takes identity tokens (RFC-10).
+    app.use(cors({ origin: '*', exposedHeaders: ['Location', 'Link', 'WWW-Authenticate'] }));
     const rateLimiter = createRateLimitMiddleware({ maxPerIpPerMinute: 60 });
     app.use(rateLimiter);
     const finishHappyServerInit = options.happyServer !== false ? initHappyServer(app, { vitals: {} }) : undefined;
@@ -83,6 +88,11 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/', (_req, res) => {
         res.send('rssmention running');
     });
+
+    // The forum (config.forum): its description, the feeds of its groups, its home page and avatar
+    app.get('/.well-known/host-meta.json', wrapHandlerExpress(hostMetaHandler));
+    app.get('/index.md', wrapHandlerExpress(forumHomepageHandler));
+    app.get('/icon.:ext', wrapHandlerExpress(forumIconHandler));
 
     app.get('/groups/:group/posts.json', wrapHandlerExpress(postsFeedHandler('json')));
     app.get('/groups/:group/posts.xml', wrapHandlerExpress(postsFeedHandler('xml')));
@@ -93,14 +103,21 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/groups/:group/comments/:post/:parent/comments.xml', wrapHandlerExpress(commentsFeedHandler('xml')));
     app.get('/groups/:group/submissions.json', wrapHandlerExpress(submissionsHandler('json')));
     app.get('/groups/:group/submissions.xml', wrapHandlerExpress(submissionsHandler('xml')));
-    app.post('/groups/:group/mention', wrapHandlerExpress(mentionHandler));
+    app.post('/groups/:group/comment', wrapHandlerExpress(commentHandler));
     app.get('/groups/:group/status/:guid', wrapHandlerExpress(statusHandler));
+    app.get('/queue.json', wrapHandlerExpress(combinedQueueFeedHandler));
+    app.get('/groups/:group/queue.json', wrapHandlerExpress(queueFeedHandler));
+    app.post('/groups/:group/queue/approve/:guid', wrapHandlerExpress(approveActionHandler));
+    app.post('/groups/:group/queue/reject/:guid', wrapHandlerExpress(rejectActionHandler));
+    app.post('/groups/:group/queue/dismiss/:guid', wrapHandlerExpress(dismissActionHandler));
 
     // Admin routes
     app.get('/groups/:group/admin/items/:guid', wrapHandlerExpress(getItemHandler));
     app.put('/groups/:group/admin/items/:guid', wrapHandlerExpress(replaceItemHandler));
     app.delete('/groups/:group/admin/items/:guid', wrapHandlerExpress(deleteItemHandler));
     app.post('/groups/:group/admin/items/:guid/approve', wrapHandlerExpress(approveItemHandler));
+    app.post('/groups/:group/admin/items/:guid/reject', wrapHandlerExpress(rejectItemHandler));
+    app.post('/groups/:group/admin/items/:guid/dismiss', wrapHandlerExpress(dismissItemHandler));
     app.put('/groups/:group/admin/posts/:guid/commenting', wrapHandlerExpress(setCommentingHandler));
     app.get('/groups/:group/admin/:log', wrapHandlerExpress(listLogHandler));
 
@@ -109,14 +126,22 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/comments/:feed/comment/:file', wrapHandlerExpress(feedCommentRepliesHandler));
     app.get('/comments/:feed/submissions.json', wrapHandlerExpress(submissionsHandler('json')));
     app.get('/comments/:feed/submissions.xml', wrapHandlerExpress(submissionsHandler('xml')));
+    app.post('/comments/:feed/comment', wrapHandlerExpress(commentHandler));
     app.post('/comments/:feed/mention', wrapHandlerExpress(mentionHandler));
     app.get('/comments/:feed/status/:guid', wrapHandlerExpress(statusHandler));
+    app.get('/comments/:feed/queue.json', wrapHandlerExpress(queueFeedHandler));
+    app.post('/comments/:feed/queue/approve/:guid', wrapHandlerExpress(approveActionHandler));
+    app.post('/comments/:feed/queue/reject/:guid', wrapHandlerExpress(rejectActionHandler));
+    app.post('/comments/:feed/queue/dismiss/:guid', wrapHandlerExpress(dismissActionHandler));
     app.get('/comments/:feed/admin/items/:guid', wrapHandlerExpress(getItemHandler));
     app.put('/comments/:feed/admin/items/:guid', wrapHandlerExpress(replaceItemHandler));
     app.delete('/comments/:feed/admin/items/:guid', wrapHandlerExpress(deleteItemHandler));
     app.post('/comments/:feed/admin/items/:guid/approve', wrapHandlerExpress(approveItemHandler));
+    app.post('/comments/:feed/admin/items/:guid/reject', wrapHandlerExpress(rejectItemHandler));
+    app.post('/comments/:feed/admin/items/:guid/dismiss', wrapHandlerExpress(dismissItemHandler));
     app.get('/comments/:feed/admin/posts/:guid', wrapHandlerExpress(getFeedPostHandler));
     app.put('/comments/:feed/admin/posts/:guid/commenting', wrapHandlerExpress(setCommentingHandler));
+    app.get('/comments/:feed/admin/:log', wrapHandlerExpress(listLogHandler));
 
     finishHappyServerInit?.();
     return app;

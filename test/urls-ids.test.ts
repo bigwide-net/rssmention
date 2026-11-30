@@ -59,7 +59,7 @@ describe('urls', () => {
 
         it('accepts posts feeds and archives with #post-guid', () => {
             expect(parseTarget(config, tw, `${g}/posts.json#${post}`)).toEqual({ kind: 'post', guid: post });
-            expect(parseTarget(config, tw, `${g}/archive/posts-3.xml#${post}`)).toEqual({ kind: 'post', guid: post });
+            expect(parseTarget(config, tw, `${g}/archive/posts.000003.xml#${post}`)).toEqual({ kind: 'post', guid: post });
         });
 
         it('accepts the comments feed containing the comment', () => {
@@ -76,7 +76,8 @@ describe('urls', () => {
             expect(() => parseTarget(config, tw, 'https://other.example/groups/twowaves/posts.xml')).toThrow();
             expect(() => parseTarget(config, tw, 'https://rm.example/groups/other/posts.xml')).toThrow();
             expect(() => parseTarget(config, tw, `${g}/posts.json#not-a-guid`)).toThrow();
-            expect(() => parseTarget(config, tw, `${g}/archive/posts-1.json`)).toThrow();
+            expect(() => parseTarget(config, tw, `${g}/archive/posts.000001.json`)).toThrow('not an archive');
+            expect(() => parseTarget(config, tw, `${g}/archive/posts-1.json#${post}`)).toThrow();
             expect(() => parseTarget(config, tw, `${g}/posts.json?x=1`)).toThrow();
             expect(() => parseTarget(config, tw, 'nonsense')).toThrow('not a valid URL');
         });

@@ -14,9 +14,17 @@ export function postsFeedUrl(config: Config, space: SpaceConfig, format: FeedFor
     return `${spaceBaseUrl(config, space)}/posts.${format}`;
 }
 
-export function archiveFeedUrl(config: Config, space: SpaceConfig, n: number, format: FeedFormat): string {
-    return `${spaceBaseUrl(config, space)}/archive/posts-${n}.${format}`;
+// RFC-13 archive `number` (from 0) of the posts feed. Numbers have at least six digits.
+export function archiveFeedUrl(config: Config, space: SpaceConfig, number: number, format: FeedFormat): string {
+    return archiveTemplate(config, space, format).replace('{number}', String(number).padStart(6, '0'));
 }
+
+export function archiveTemplate(config: Config, space: SpaceConfig, format: FeedFormat): string {
+    return `${spaceBaseUrl(config, space)}/archive/posts.{number}.${format}`;
+}
+
+// The RFC-13 number of the archive file group-published-<n>.json, which counts from 1.
+export const archiveNumber = (n: number) => n - 1;
 
 // A guid in a URL fragment or path segment: encoded as little as possible, so that URLs stay readable.
 export const encodeGuid = (guid: string) => encodeURI(guid).replace(/#/g, '%23');
@@ -43,10 +51,15 @@ export function commentsFeedUrl(config: Config, space: SpaceConfig, parentGuid: 
     return `${spaceBaseUrl(config, space)}/comments/${postGuid}${sub}/comments.${format}`;
 }
 
-// The feed that contains the item (post, comment or mention) with the given guid, plus #guid.
-export function itemUrl(config: Config, space: SpaceConfig, guid: string, format: FeedFormat, externalGuid?: string): string {
+/**
+ * The feed that contains the item (post, comment or mention) with the given guid, plus #guid. For a
+ * post of a group, given the archive file that holds it (`archive`, PostMeta.archive), its RFC-13 item
+ * address: the archive plus #guid, which never changes.
+ */
+export function itemUrl(config: Config, space: SpaceConfig, guid: string, format: FeedFormat, externalGuid?: string, archive?: number): string {
     const parent = parentGuidOf(guid);
-    const feed = parent ? commentsFeedUrl(config, space, parent, format, externalGuid) : postsFeedUrl(config, space, format);
+    const feed = parent ? commentsFeedUrl(config, space, parent, format, externalGuid)
+        : archive ? archiveFeedUrl(config, space, archiveNumber(archive), format) : postsFeedUrl(config, space, format);
     return `${feed}#${encodeGuid(guid)}`;
 }
 
@@ -58,12 +71,55 @@ export function feedPostRef(space: SpaceConfig, externalGuid: string, format: Fe
     return `${feed}#${encodeGuid(externalGuid)}`;
 }
 
+/**
+ * The address of the item a reply answers, as the reply's inReplyTo: for a post of a feedComments
+ * space the post in the feed (`externalGuid` required), otherwise the item in the feed that contains it.
+ */
+export function parentRef(config: Config, space: SpaceConfig, parentGuid: string, format: FeedFormat, externalGuid?: string, archive?: number): string {
+    return parentGuid == postGuidOf(parentGuid) && space.type == 'feed'
+        ? feedPostRef(space, externalGuid!, format)
+        : itemUrl(config, space, parentGuid, format, externalGuid, archive);
+}
+
+// The URL without its fragment.
+export function withoutFragment(ref: string): string {
+    const url = new URL(ref);
+    url.hash = '';
+    return url.href;
+}
+
 export function submissionsUrl(config: Config, space: SpaceConfig, format: FeedFormat): string {
     return `${spaceBaseUrl(config, space)}/submissions.${format}`;
 }
 
+// The RFC-4 webmention endpoint for posts and comments.
+export function commentUrl(config: Config, space: SpaceConfig): string {
+    return `${spaceBaseUrl(config, space)}/comment`;
+}
+
+// The webmention endpoint for mentions (feeds only).
 export function mentionUrl(config: Config, space: SpaceConfig): string {
     return `${spaceBaseUrl(config, space)}/mention`;
+}
+
+// The moderation queue of all spaces that the reader moderates.
+// Forum files at the root of baseUrl (config.forum).
+export const hostMetaUrl = (config: Config) => `${config.baseUrl}/.well-known/host-meta.json`;
+export const forumHomepageUrl = (config: Config) => `${config.baseUrl}/index.md`;
+export const forumIconUrl = (config: Config, ext: string) => `${config.baseUrl}/icon.${ext}`;
+
+export function combinedQueueUrl(config: Config): string {
+    return `${config.baseUrl}/queue.json`;
+}
+
+// The moderation queue: a JSON Feed for the space's moderators (RFC-10 `restricted`), with RFC-9 actions.
+export function queueUrl(config: Config, space: SpaceConfig): string {
+    return `${spaceBaseUrl(config, space)}/queue.json`;
+}
+
+// The URL template of a moderation action (approve, reject), with {id} for the submission's guid.
+export function queueActionTemplate(config: Config, space: SpaceConfig, action: 'approve' | 'reject' | 'dismiss'): string {
+    return `${spaceBaseUrl(config, space)}/queue/${action}/{id}`;
 }
 
 export function statusUrl(config: Config, space: SpaceConfig, guid: string): string {
@@ -72,7 +128,9 @@ export function statusUrl(config: Config, space: SpaceConfig, guid: string): str
 
 export type Target =
     | { kind: 'group' }            // a new post
-    | { kind: 'post', guid: string, external?: string }   // replying to a post (external: its guid in the feed of a feedComments space)
+    // replying to a post (external: its guid in the feed of a feedComments space; archive: the RFC-13
+    // archive of that feed that the target names instead of the feed, still to be checked)
+    | { kind: 'post', guid: string, external?: string, archive?: string }
     | { kind: 'comment', guid: string }; // a comment replying to a comment
 
 function decodeFragment(hash: string): string {
@@ -99,20 +157,28 @@ function commentTarget(fragment: string, feedParent: string): Target {
     return { kind: 'comment', guid: fragment };
 }
 
-// Targets of a feedComments space: <feed URL>#<post guid>, or a comment in one of its replies feeds.
+// A post of the feed of a feedComments space, by its guid in the target's fragment.
+function feedPostTarget(space: SpaceConfig, url: URL, archive?: string): Target {
+    const external = decodeFragment(url.hash);
+    if (!external)
+        throw new InvalidRequestError('target must reference a post of the feed with #guid');
+    if (!isValidExternalGuid(external))
+        throw new InvalidRequestError('the guid in the target fragment must be printable ASCII of at most 512 characters');
+    return { kind: 'post', guid: externalPostGuid(space.id, external), external, ...(archive ? { archive } : {}) };
+}
+
+// Targets of a feedComments space: <feed URL>#<post guid>, a comment in one of its replies feeds, or
+// <archive URL>#<post guid> for an RFC-13 archive of the feed (any other feed on the feed's host).
 function parseFeedTarget(config: Config, space: SpaceConfig, url: URL): Target {
     const feed = new URL(url.href);
     feed.hash = '';
-    if (space.feeds!.includes(feed.href)) {
-        const external = decodeFragment(url.hash);
-        if (!external)
-            throw new InvalidRequestError('target must reference a post of the feed with #guid');
-        if (!isValidExternalGuid(external))
-            throw new InvalidRequestError('the guid in the target fragment must be printable ASCII of at most 512 characters');
-        return { kind: 'post', guid: externalPostGuid(space.id, external), external };
-    }
+    if (space.feeds!.includes(feed.href))
+        return feedPostTarget(space, url);
     const prefix = new URL(spaceBaseUrl(config, space) + '/');
-    if (url.origin != prefix.origin || !url.pathname.startsWith(prefix.pathname) || url.search)
+    const own = url.origin == prefix.origin && url.pathname.startsWith(prefix.pathname);
+    if (!own && space.feeds!.some(f => new URL(f).origin == url.origin))
+        return feedPostTarget(space, url, feed.href);
+    if (!own || url.search)
         throw new InvalidRequestError(`target must be a post of ${space.feeds![0]} or a comment in one of its replies feeds`);
     const path = url.pathname.substring(prefix.pathname.length);
     const m = /^(post|comment)\/([^/]+)\.(json|xml)$/.exec(path);
@@ -146,7 +212,8 @@ export function parseTarget(config: Config, space: SpaceConfig, target: string):
     const path = url.pathname.substring(prefix.pathname.length);
     const fragment = decodeFragment(url.hash);
 
-    if (/^posts\.(json|xml)$/.test(path) || /^archive\/posts-\d+\.(json|xml)$/.test(path)) {
+    // The posts feed and its RFC-13 archives, posts.<number>.json
+    if (/^posts\.(json|xml)$/.test(path) || /^archive\/posts\.\d{6,}\.(json|xml)$/.test(path)) {
         if (!fragment) {
             if (path.startsWith('archive/'))
                 throw new InvalidRequestError('new posts must target the posts feed, not an archive');

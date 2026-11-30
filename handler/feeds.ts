@@ -6,8 +6,8 @@ import { LogContext } from '../lib/log';
 import { FeedView, ItemView, renderJson, renderRss, renderSubmissionsXml, submissionsJson } from '../lib/render';
 import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, checkExternalGuid, checkFeedFile, checkPostGuid } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
-import { findComment, findPublishedPost, listArchives, PostMeta, readComments, readLog, readMentions, readPostMeta, StoredItem } from '../lib/storage';
-import { archiveFeedUrl, commentsFeedUrl, feedPostRef, FeedFormat, itemUrl, mentionUrl, postsFeedUrl } from '../lib/urls';
+import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, StoredItem } from '../lib/storage';
+import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, parentRef, postsFeedUrl } from '../lib/urls';
 import { getSpace } from './mention';
 
 const CONTENT_TYPES: Record<FeedFormat, string> = {
@@ -17,7 +17,7 @@ const CONTENT_TYPES: Record<FeedFormat, string> = {
 
 function respond(event: IncomingHttpRequest, format: FeedFormat, feed: FeedView): RawResponse {
     const config = getConfig();
-    event.responseHeaders = { ...event.responseHeaders, Link: `<${mentionUrl(config, feed.space)}>; rel="webmention"` };
+    event.responseHeaders = { ...event.responseHeaders, Link: `<${commentUrl(config, feed.space)}>; rel="webmention"` };
     return new RawResponse(format == 'json' ? renderJson(config, feed) : renderRss(config, feed), CONTENT_TYPES[format]);
 }
 
@@ -52,27 +52,38 @@ export function postsFeedHandler(format: FeedFormat) {
             title: group.name,
             description: group.topic,
             url: f => postsFeedUrl(config, group, f),
-            // The newest archive overlaps the current feed, so the first complete archive is the one before.
-            prevArchiveUrl: newest > 1 ? f => archiveFeedUrl(config, group, newest - 1, f) : undefined,
+            archives: newest === undefined ? undefined : {
+                newest: f => archiveFeedUrl(config, group, archiveNumber(newest), f),
+                template: f => archiveTemplate(config, group, f),
+                size: FEED_FILE_SIZE,
+            },
             items: await postViews(group, await readLog(group.path, 'published')),
         });
     };
 }
 
+// GET /groups/:group/archive/posts.<number>.(json|xml): an RFC-13 archive of the posts feed.
 export async function archiveFeedHandler(_log: LogContext, event: IncomingHttpRequest) {
     const config = getConfig();
     const group = getGroup(event);
     const { n, format } = checkArchiveFile(event.pathParameters.file, 'archive');
-    if (!(await listArchives(group.path, 'published')).includes(n))
+    const archives = await listArchives(group.path, 'published');
+    if (!archives.includes(n))
         throw new NotFoundError('Unknown archive');
+    const number = archiveNumber(n);
+    const file = await readArchiveFile(group.path, 'published', n);
     return respond(event, format, {
         space: group,
-        title: `${group.name} (archive ${n})`,
+        title: `${group.name} (archive ${number})`,
         description: group.topic,
-        url: f => archiveFeedUrl(config, group, n, f),
-        prevArchiveUrl: n > 1 ? f => archiveFeedUrl(config, group, n - 1, f) : undefined,
-        isArchive: true,
-        items: await postViews(group, await readLog(group.path, 'published', n)),
+        url: f => archiveFeedUrl(config, group, number, f),
+        archive: {
+            feed: f => postsFeedUrl(config, group, f),
+            number,
+            older: n > 1 ? f => archiveFeedUrl(config, group, number - 1, f) : undefined,
+            ...(n == archives[archives.length - 1] && file.nextIndex !== undefined ? { nextIndex: file.nextIndex } : {}),
+        },
+        items: await postViews(group, file.items),
     });
 }
 
@@ -90,9 +101,9 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
     if (!parent && (parentGuid != postGuid || space.type == 'group')) throw new NotFoundError(parentGuid == postGuid ? 'Unknown post' : 'Unknown comment');
 
     const what = parent?.title ? `"${parent.title}"` : parentGuid == postGuid ? 'a post' : 'a comment';
-    const inReplyTo = (f: FeedFormat) => parentGuid == postGuid && external !== undefined
-        ? feedPostRef(space, external, f)
-        : itemUrl(config, space, parentGuid, f, external);
+    // RFC-4: the feed's title for comments on a post, the parent's own title (if any) for replies to a comment.
+    const feedTitle = parentGuid == postGuid ? space.name : parent?.title;
+    const inReplyTo = (f: FeedFormat) => ({ value: parentRef(config, space, parentGuid, f, external, meta?.archive), ...(feedTitle ? { feedTitle } : {}) });
     const comments = meta && show != 'mentions' ? await readComments(space.path, parentGuid) : [];
     const mentions = meta && show != 'comments' && parentGuid == postGuid && space.type == 'feed' ? await readMentions(space.path, postGuid) : [];
     const items: ItemView[] = [

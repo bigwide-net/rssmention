@@ -5,6 +5,14 @@ mentions for blogs and other feeds, and Subreddit- and Facebook-Groups-like disc
 comment by publishing an item in their own feed (RSS or JSON Feed) and sending a webmention. The
 protocol is described in [RFC-4: Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md)
 and [RFC-5: Comment HTML and Markdown](https://github.com/bigwide-net/RFCs/blob/main/RFC-5-Comment-HTML.md).
+rssmention tells the people that the posts and comments it republishes answer or name, with
+[RFC-11: Mentions](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md). It archives the
+posts of its groups, and finds posts in the archives of other feeds, with
+[RFC-13: JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md)
+in JSON Feed and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) in RSS. Moderators work through a
+moderation queue feed, with the buttons of
+[RFC-9: Feed Actions](https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md), and prove who
+they are with [RFC-10: Identity Tokens](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md).
 
 ## Running
 
@@ -21,48 +29,71 @@ npm test
 | `RSSMENTION_CONFIG` | config file (default `./rssmention.json5`) |
 | `RSSMENTION_VAR` | data directory (default `./var`) |
 | `RSSMENTION_PORT`, `RSSMENTION_BASE_URL` | override `port` and `baseUrl` from the config |
-| `OPENROUTER_API_KEY` | API key for the moderation model (`moderationLLM`) |
+| `OPENROUTER_API_KEY` | API key for the moderation model (`moderation.mode: "ai"`) |
+| `OPENROUTER_URL` | another OpenAI-compatible chat completions endpoint (default `https://openrouter.ai/api/v1/chat/completions`) |
 | `RSSMENTION_ALLOW_PRIVATE_TARGETS` | `true` allows fetching sources on private addresses (development only) |
 | `LIMITS_*` | rate limits, see `lib/limits.middleware.ts` |
 | `HAPPY_SECRET` | secret for the `/happy` health endpoints |
+
+### Deploying
+
+`bin/rssmention-control.sh install` builds rssmention, checks the config and installs it as a systemd
+service on a server over SSH. Copy `deploy.example.json5` to `deploy.json5` and fill in the
+host, directories, config file and secret files. The forum's avatar and home page are uploaded with the
+config; they must be below its directory. `restart`, `status` and `logs` control the running
+service.
 
 ## Groups and feed comments
 
 The config has two kinds of targets:
 
 - **Discussion groups** (`groups`): the group has its own posts feed. Anyone can post, and comment on
-  posts. With `submissionRules: { posts: false }`, the posts are created by the admin only. The post
-  rules still limit the comments per post (`posts.commentLimit`).
+  posts. With `submissionRules: { posts: false }`, the posts are created by the admin only.
+  `comments.commentLimit` (default 1000) limits the comments per post, on all levels. Every post stays
+  in an [archive](#archives) forever.
 - **Comments for a feed** (`feedComments`): the posts live in a feed published elsewhere, for example a
-  blog, or a feed published with [PUPS (RFC-7)](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md).
+  existing blog.
   rssmention hosts the replies to its posts. `feeds` lists the feed's URLs, e.g. its RSS and its JSON
   version; all of them count as the same feed. Replies target `<feed URL>#<post guid>`. rssmention
   fetches the feed to check that the post exists and that it does not have `allowComments: false`
-  (`rm:commenting`, `_commenting`). It follows the feed's pagination (`next_url`, `<atom:link rel="next">`)
-  to find older posts.
+  (`rm:commenting`, `_commenting`). It follows the feed's pagination and archives to find older posts:
+  `next_url` and RFC-13's `_archive.archive_url` in JSON Feed, `<atom:link rel="next">` and RFC 5005's
+  `<atom:link rel="prev-archive">` in RSS. A reply may also target a post by its address in an archive of
+  the feed, `<archive URL>#<post guid>`: the archive must be on the feed's host and name the feed as its
+  feed file (RFC-13: `_archive.updates_url`, RFC 5005: `<atom:link rel="current">`).
 
-A feed accepts two kinds of replies. Each can be enabled separately:
+In both sections, the entry `default` is not a group or feed, but a template for all others: each entry is
+merged on top of it, objects key by key (`submissionRules.general`, `moderation`, …), while arrays
+(`moderators`, `feeds`) and all other values are replaced. Put what the groups or feeds share there,
+e.g. the rules, the moderation settings or the admin token, and only what differs in the entries.
+Unknown keys are rejected, in the template too.
 
-- **Comments** (`submissionRules.comments`, enabled by default, `false` disables them) are written to be
-  published on this site, usually by a client that keeps an author feed only for commenting. They follow
-  the comment rules and are republished in full. For feeds, `requireSocialSpec` defaults to `true` and
-  `title` to `none`. `threadLimit` (default 1000) limits the comments per post.
-- **Mentions** (`submissionRules.mentions: true`, disabled by default) notify the feed that one of its
-  posts is mentioned by a post in another feed, typically the author's main feed. They have no rules
-  and are not republished in full, only as a link: title, link, author and date. A mention needs a link
-  (`link` / `url`) on the host of its feed, and must either have `inReplyTo` set to the target, or
-  contain the post's URL (as a link or plain text). Mentions can only refer to posts, not to comments,
-  and nobody can reply to them. They can always be updated and deleted by re-sending the webmention, like
-  webmentions in general. A mention that no longer refers to the post is deleted.
+A feed accepts two kinds of replies, each at its own endpoint. Each can be enabled separately:
 
-If both are enabled, a reply to a post that does not qualify as a comment is published as a mention if
-it qualifies as one. If it is neither, the comment's failure is reported if the item has `inReplyTo`,
-and the mention's otherwise.
+- **Comments** (`submissionRules.comments`, enabled by default, `false` disables them), sent to
+  `/comments/<feed>/comment`, are written to be published on this site, usually by a client that keeps an
+  author feed only for commenting. They follow the comment rules and are republished in full. For feeds,
+  `requireSocialSpec` defaults to `true` and `title` to `none`. `comments.commentLimit` (default 1000)
+  limits the comments per post, on all levels.
+- **Mentions** (`submissionRules.mentions: true`, disabled by default), sent to `/comments/<feed>/mention`,
+  notify the feed that one of its posts is mentioned by a post in another feed, typically the author's
+  main feed. They have no rules and are not republished in full, only as a link: title, link, author and
+  date. A mention needs a link (`link` / `url`) on the host of its feed, and must either have `inReplyTo`
+  set to the target, or contain the post's URL (as a link or plain text). Mentions can only refer to
+  posts, not to comments, and nobody can reply to them. They can always be updated and deleted by
+  re-sending the webmention, like webmentions in general. A mention that no longer refers to the post is
+  deleted.
+
+The endpoint decides what a submission is. A reply sent as a comment that breaks the comment rules is
+rejected, even if it would be a valid mention. A source stays at the endpoint it was first sent to:
+sending it to the other one is rejected with `400`.
 
 To use rssmention for the comments of a feed, the feed's publisher:
 
-1. copies the `submissions` element from `/comments/<feed>/submissions.(json|xml)` into the feed, and
-   adds `<atom:link rel="webmention" href="https://rm.example/comments/<feed>/mention"/>` in RSS;
+1. copies the `submissions` element from `/comments/<feed>/submissions.(json|xml)` into the feed. Its
+   `url` is the comment endpoint. If the feed accepts mentions, it also adds
+   `<atom:link rel="webmention" href="https://rm.example/comments/<feed>/mention"/>` in RSS (or the
+   webmention link of its pages), so that generic webmention senders find the mention endpoint;
 2. links the replies of each post in `source:comments` (JSON: `_source.comments.feedUrl`) as
    `/comments/<feed>/post/<post guid>.(json|xml)`, with the guid percent-encoded. The URL can be built
    without asking rssmention; the feed is empty before the first reply;
@@ -71,6 +102,136 @@ To use rssmention for the comments of a feed, the feed's publisher:
 rssmention republishes comments in full (`republish: "full"`) and mentions as a link (`republish: "link"`
 in the mentions policy). RFC-4 also defines `summary` (an abstract with a link) and `no` (submissions go
 to the owner only), but rssmention doesn't implement them.
+
+## Forum
+
+With `forum` in the config, rssmention presents its groups as the boards of one forum, on its own domain:
+
+```json5
+forum: {
+    name: "Two Waves Forum",
+    description: "Discussions about RSS, podcasts and open social networks", // optional
+    avatar: "forum/avatar.png",   // optional: a square image, at least 400 × 400 pixels
+    homepage: "forum/index.md",   // optional: Markdown
+    groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
+},
+```
+
+The files are relative to the config file, and are read at startup. rssmention then serves:
+
+- `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
+  in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#site-properties)
+  of RFC-6 (`https://bigwide.net/ns/title`, `…/summary`, `…/avatar`), and the JSON Feeds of its groups'
+  posts in their order, with the link relation `https://bigwide.net/ns/feed` of
+  [RFC-7](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md#registering-feeds-in-host-metajson)
+  and the group's name as the title. The home page is linked as an RFC-6
+  [page](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#pages) with
+  `https://bigwide.net/ns/webpup-homepage`.
+- `/index.md`: the home page, if configured.
+- `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
+
+`host-meta.json` must be at the root of the domain, so `baseUrl` must not have a path. rssmention has no
+web interface yet: a client that reads `host-meta.json`, such as webpup, shows the forum.
+
+```json
+{
+  "properties": {
+    "https://bigwide.net/ns/title": "Two Waves Forum",
+    "https://bigwide.net/ns/summary": "Discussions about RSS, podcasts and open social networks",
+    "https://bigwide.net/ns/avatar": "https://rssmention.twowavesandadot.blog/icon.png"
+  },
+  "links": [
+    { "rel": "https://bigwide.net/ns/feed", "type": "application/feed+json",
+      "href": "https://rssmention.twowavesandadot.blog/groups/twowaves/posts.json", "titles": { "default": "Two Waves RSS Discussion" } },
+    …
+    { "rel": "https://bigwide.net/ns/webpup-pages", "type": "text/markdown", "href": "https://rssmention.twowavesandadot.blog/index.md",
+      "properties": { "https://bigwide.net/ns/webpup-homepage": "true" } }
+  ]
+}
+```
+
+## Moderation
+
+Each group and feed has its own `moderation` (see `rssmention.example.json5`). It applies to posts,
+comments and mentions alike:
+
+- `mode: "auto"` (the default): everything that passes the rules is published at once. No AI is involved.
+- `mode: "manual"`: everything waits in the moderation queue until a moderator approves or rejects it.
+  No AI is involved.
+- `mode: "ai"`: a language model (`model`, any OpenRouter model id, default `openai/gpt-5-nano`) rates how
+  likely the submission is unacceptable, from 0 to 1, against general rules (spam, scams, illegal and
+  adult content, harassment, personal data, …) and the space's own `criteria`. Below `autoApproveBelow`
+  (default 0.1) it is published at once; everything else waits in the queue, with the rating for the
+  moderators. If the model can't be asked (no `OPENROUTER_API_KEY`, network or API error, no usable
+  answer) or the space's `dailyTokens` (thousands of tokens per UTC day, default 500) are used up, the
+  submission waits too. The model never rejects anything on its own.
+
+With `review: true` (modes `auto` and `ai`; default `false`), what is published without a moderator appears
+in the queue as well, for moderators who want to have a look: with the rating, if any, and a link to the
+published item. **Dismiss** keeps it; **Remove** (with an optional reason) deletes it from the site, with
+all replies to it, and its author learns the reason on the status page (`moderation-rejected`). An edit
+replaces the entry; deleting the item drops it.
+
+A waiting submission has the RFC-4 status `pending`. A moderator's approval publishes it (status
+`success`, and RFC-11 mentions are sent then); a rejection makes it fail with `moderation-rejected` and
+the moderator's reason, if any. Rejected submissions go to the failed logs. Re-sending a waiting source
+replaces the waiting version; if the source is gone (404/410, or the item is no longer in the feed), it is
+withdrawn (status `deleted`). An edit of a published item (with `allowEdit`) is moderated like a new
+submission; the published version stays until the edit is approved. A change of nothing but
+`notifyReplies` is never moderated. A version that is published (auto-approved) while an earlier one waits
+replaces it. Deleting a post also removes the waiting replies to it. A queue holds at most 500 entries, and
+at most 20 waiting submissions from the same host; more fail with `moderation-queue-full`. Entries for
+review make room for waiting submissions: the oldest are dropped.
+
+**Moderators** are people with their own domain, e.g. a PUPS server: `moderators` in a group or feed lists
+those who moderate it, and the top-level `moderators` those who moderate everything. Entries are domains,
+written `tim.example.com`, `@tim.example.com` or `https://tim.example.com/`.
+
+**The moderation queue** is a JSON Feed at `…/queue.json` (`/groups/<group>/queue.json`,
+`/comments/<feed>/queue.json`) with the waiting submissions and the entries for review, newest first.
+Only moderators can read it: it
+needs an RFC-10 identity token (`Authorization: Bearer <token>`, a read token or an action token) whose
+domain is one of the space's or the global moderators. Without one, the answer is `401` with
+`WWW-Authenticate: Bearer realm="…", identity="required"`; other domains get `403`. Each item shows the
+submission, where it comes from, the rating, and RFC-9 actions: **Approve**, and **Reject** with an
+optional reason. The buttons need an action token (`identity: true`); read tokens get `403`
+(`insufficient_scope`), and each action token is good for one request. Readers without RFC-9 see a short
+note instead (`class="without-extension-actions"`). The tokens are checked as RFC-10 says: `aud` must be
+the origin of `baseUrl`, and the signing key is found through the domain's `host-meta.json`, its PUPS
+configuration document (`issuer`, `jwks_uri`) and its JWK Set. The admin token works as well, with the
+admin endpoints below.
+
+**The combined queue** at `/queue.json` (below `baseUrl`, not below a space) has the entries of all
+groups and feeds that the reader moderates, newest first, each naming its group or feed; a global
+moderator sees everything. Its buttons go to the queues of the spaces, so it works with the same tokens.
+Domains that moderate nothing get `403`.
+
+Posts and comments never carry actions: `_actions` of submitted items is ignored, and elements with the
+class `without-extension-actions` (RFC-9's fallbacks) are removed from their HTML, with their content,
+without rejecting the submission.
+
+## Mentions sent (RFC-11)
+
+rssmention publishes the posts and comments it republishes, so it notifies the people they answer or
+name, with an [RFC-11](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md) webmention to the
+endpoint that their domain names in `https://<host>/.well-known/host-meta.json` (link relation
+`https://bigwide.net/ns/mention`). The authors of submissions don't send them.
+
+- **Replies**: the author of the answered post or comment, i.e. its socialspec account, gets a reply
+  mention with the answered item as `target`, unless that item has `notifyReplies: false`. For a post of
+  a feed hosted elsewhere, that is the post's own account; if it has none, the feed's account, or, since a
+  feed that uses rssmention announces `submissions`, the `socialSpec` of its `feedComments` entry.
+- **Handles**: every `@host` handle in the title or text gets a mention by name, with `https://<host>/` as
+  `target`. Text in `code` and `pre` doesn't count, nor do e-mail and fediverse addresses.
+- Never the item's own author, each domain once, and at most 20 per item. The `source` is the
+  republished item: its feed's JSON URL plus `#guid`, for a group post its archive plus `#guid`.
+- Each account is notified at most once per item, so that rssmention can't be used to send mentions
+  repeatedly. An edit (also by the admin) notifies only accounts the item hasn't notified before, and the
+  limit of 20 counts all versions together. Deletes notify no one.
+- Mentions are sent after publishing (for submissions that waited in the moderation queue: after the
+  approval), without delaying it. Failed deliveries are not retried. Discovery
+  results are cached for an hour (as long as `host-meta.json`'s `max-age`, at most a day).
+- `sendMentions: false` in the config turns this off.
 
 ## Endpoints
 
@@ -81,7 +242,8 @@ Groups, below `/groups/<group>`:
 | Method & path | |
 |---|---|
 | `GET /posts.(json\|xml)` | the group feed: the latest 50 posts |
-| `GET /archive/posts-<n>.(json\|xml)` | archives (RFC 5005: `prev-archive`, JSON Feed: `next_url`) |
+| `GET /archive/posts.<number>.(json\|xml)` | the archives of the posts, see [Archives](#archives) |
+| `POST /comment` | webmention endpoint for posts and comments (`source`, `target`; form-encoded or JSON) |
 | `GET /comments/<post>/comments.(json\|xml)` | direct replies to a post |
 | `GET /comments/<post>/<comment>/comments.(json\|xml)` | direct replies to a comment |
 
@@ -91,24 +253,36 @@ Feed comments, below `/comments/<feed>`:
 |---|---|
 | `GET /post/<post guid>.(json\|xml)[?show=comments\|mentions]` | comments and mentions of a post of the feed, by its own guid, oldest first. `show` filters; the default is both |
 | `GET /comment/<comment>.(json\|xml)` | direct replies to a comment |
+| `POST /comment` | webmention endpoint for comments (`source`, `target`; form-encoded or JSON) |
+| `POST /mention` | webmention endpoint for mentions, if the feed accepts them |
 
 Both:
 
 | Method & path | |
 |---|---|
 | `GET /submissions.(json\|xml)` | the `submissions` element, for feeds to include |
-| `POST /mention` | webmention endpoint (`source`, `target`; form-encoded or JSON) |
-| `GET /status/<guid>` | submission status: `waiting`, `success`, `deleted` or `failure` (in memory, kept ≥ 1 hour). `success` has `kind: "mention"` if the submission was published as a mention |
+| `GET /status/<guid>` | submission status: `waiting`, `pending` (in the moderation queue), `success`, `deleted` or `failure` (in memory, kept ≥ 1 hour; `pending` as long as the submission waits). `success` has `kind: "mention"` for mentions |
+| `GET /queue.json` | the moderation queue, for moderators with an RFC-10 identity token, see [Moderation](#moderation) |
+| `POST /queue/(approve\|reject\|dismiss)/<guid>` | the RFC-9 actions of the queue (body `{id, action, values: {reason}}`), with an RFC-10 action token. `approve` and `reject` for waiting submissions, `dismiss` and `reject` (Remove) for entries for review. Answer `{message, actions}`; `404` if the entry is gone |
+
+`GET /queue.json`, directly below `baseUrl`, is the [combined queue](#moderation) of all groups and feeds
+that the reader moderates.
+
+With a [forum](#forum), `GET /.well-known/host-meta.json`, `GET /index.md` and `GET /icon.<ext>` describe
+it.
 
 Admin endpoints need the header `Authorization: Bearer <adminToken>`:
 
 | Method & path | |
 |---|---|
-| `GET /groups/<group>/admin/(submissions\|failed\|published)[?archive=n]` | group logs with internal data |
+| `GET …/admin/submissions` | the moderation queue, with internal data |
+| `GET …/admin/(failed\|published)[?archive=n]` | logs with internal data (`published`: groups only) |
 | `GET …/admin/items/<guid>` | a published post, comment or mention, its post metadata, and failed replies |
 | `PUT …/admin/items/<guid>` `{title?, text}` | replaces a post or comment; the author becomes "Admin" |
 | `DELETE …/admin/items/<guid>` | deletes a post or comment and all replies to it, or a mention |
-| `POST …/admin/items/<guid>/approve` | publishes a submission that failed moderation |
+| `POST …/admin/items/<guid>/approve` | publishes a submission from the moderation queue |
+| `POST …/admin/items/<guid>/reject` `{reason?}` | rejects a submission from the moderation queue, or removes a published item under review |
+| `POST …/admin/items/<guid>/dismiss` | keeps a published item under review |
 | `PUT …/admin/posts/<guid>/commenting` `{allowComments}` | enables or disables comments (for feeds: and mentions) on a post. For feeds, `<guid>` is the post's own guid |
 | `GET /comments/<feed>/admin/posts/<guid>` | feeds: the metadata of a post, failed replies and failed mentions |
 
@@ -118,10 +292,11 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
   left out if the feed has only one item.
 - **Target**:
   - a new post: the group feed (`…/posts.xml` or `…/posts.json`)
-  - a comment on a post: the feed containing the post plus `#post-guid`. For `feedComments`, that is
-    the feed itself: `https://alice.example/feed.xml#post-42`
+  - a comment on a post: the post's address. In a group, that is its archive plus `#post-guid`, as in
+    the status page's `pubUrl`; the posts feed plus `#post-guid` works as well. For `feedComments`, it is
+    the feed itself, `https://alice.example/feed.xml#post-42`, or an archive of it
   - a reply to a comment: the comments feed containing the comment plus `#comment-guid`
-  - a mention (feeds only): the feed plus `#post-guid`, like a comment on the post
+  - a mention (feeds only, sent to `/mention`): the feed plus `#post-guid`, like a comment on the post
 - The item must have `source:inReplyTo` (RSS) or `_source.inReplyTo` (JSON) equal to the target (mentions
   may contain the post's URL instead). The `.xml` and `.json` URLs count as the same, and so do all URLs
   in `feeds`.
@@ -133,12 +308,19 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
   escaped.
 - A submitted pubDate is kept if it is within 30 minutes of the submission. Otherwise the submission
   time is used.
-- If the item is not in the source feed, rssmention follows its pagination (`next_url`,
-  `<atom:link rel="next">`) on the same host, for up to 10 pages.
+- If the item is not in the source feed, rssmention follows its pagination and archives (`next_url`,
+  RFC-13's `_archive.archive_url`, `<atom:link rel="next">`, RFC 5005's `<atom:link rel="prev-archive">`)
+  on the same host, for up to 10 pages.
+- `_commenting.notifyReplies: false` (RSS: `<rm:commenting><rm:notifyReplies>false</rm:notifyReplies></rm:commenting>`)
+  says that the author doesn't want reply mentions for the item. It is republished, and rssmention sends
+  no reply mentions for replies to the item.
 - Re-sending the same source updates the item if `allowEdit` is set. If `allowDelete` is set and the
   feed answers 404/410, or the item is no longer in the feed or its pages, the item is deleted. If
   rssmention gives up before the last page, the item is not deleted. Mentions can always be updated and
   deleted.
+- A re-sent source that changes nothing but `notifyReplies` is always accepted, even without `allowEdit`,
+  and is not moderated again. Without `allowEdit`, any other change fails with `edit-not-allowed` on the
+  status page.
 
 Synchronous checks (URL syntax, target exists, comments allowed, limits, depth) answer with 400. If the
 checks pass, the response is `201` with `Location: <status page>`. Processing then runs asynchronously,
@@ -149,8 +331,8 @@ one submission at a time (queue limit 100, after that 503).
 Alice publishes her feed at `https://alice.example.com/feed.xml` and wants to post in the group
 `twowaves` on `https://rm.example.org`.
 
-**1. Find the endpoint and the rules.** Fetch the group feed. The webmention endpoint is in
-`<atom:link rel="webmention">` and `<rm:url>` (JSON: `_submissions.url`). `<rm:policies type="posts">`
+**1. Find the endpoint and the rules.** Fetch the group feed. The webmention endpoint is in `<rm:url>`
+(JSON: `_submissions.url`), and in `<atom:link rel="webmention">`. `<rm:policies type="posts">`
 lists the rules, for example whether a title is required and which HTML is allowed.
 
 ```
@@ -205,7 +387,7 @@ The same item in JSON Feed:
 **3. Send the webmention.** The source is the feed URL plus `#guid`. The target is the group feed.
 
 ```
-curl -i https://rm.example.org/groups/twowaves/mention \
+curl -i https://rm.example.org/groups/twowaves/comment \
   --data-urlencode 'source=https://alice.example.com/feed.xml#post-2026-11-04' \
   --data-urlencode 'target=https://rm.example.org/groups/twowaves/posts.xml'
 ```
@@ -223,26 +405,32 @@ A request that fails the synchronous checks gets `400` with `{"type": "...", "me
 
 ```
 curl https://rm.example.org/groups/twowaves/status/a8Kd03XpQz
-{"status":"success","pubDate":"2026-11-04T10:00:00.000Z","pubUrl":"https://rm.example.org/groups/twowaves/posts.json#a8Kd03XpQz"}
+{"status":"success","pubDate":"2026-11-04T10:00:00.000Z","pubUrl":"https://rm.example.org/groups/twowaves/archive/posts.000002.json#a8Kd03XpQz"}
 ```
+
+`pubUrl` is the post's address: the archive that holds it plus `#guid`. It never changes.
 
 If the submission is rejected, the status contains a code and a reason, for example
 `{"status":"failure","code":"title-required","text":"Posts require a title"}`. Other codes include
 `too-short`, `too-long`, `fetch-failed`, `invalid-feed`, `item-not-found`, `ambiguous-source`, `in-reply-to-missing`,
-`in-reply-to-mismatch`, `socialspec-missing`, `socialspec-mismatch`, `moderation-rejected` and `moderation-unavailable`.
+`in-reply-to-mismatch`, `socialspec-missing`, `socialspec-mismatch`, `moderation-rejected` (a moderator
+rejected it; `text` is the reason) and `moderation-queue-full`. While a moderator decides, the status is
+`{"status":"pending"}`.
 Mentions can fail with `link-missing`, `invalid-url`, `url-too-long`, `link-mismatch` (the link is not on the
 source feed's host), `mention-missing` (neither `inReplyTo` nor the post's URL) and `mention-limit`.
 
 **5. Comment on the post.** The post is now in the group feed with guid `a8Kd03XpQz`. To comment, Bob
-publishes an item with `source:inReplyTo` set to
-`https://rm.example.org/groups/twowaves/posts.xml#a8Kd03XpQz` and sends a webmention with that target.
+publishes an item with `source:inReplyTo` set to the post's address,
+`https://rm.example.org/groups/twowaves/archive/posts.000002.xml#a8Kd03XpQz`, and sends a webmention with
+that target. `https://rm.example.org/groups/twowaves/posts.xml#a8Kd03XpQz` works as well.
 His comment gets a guid like `a8Kd03XpQz-k2m9x` and appears in
 `/groups/twowaves/comments/a8Kd03XpQz/comments.xml`. To reply to Bob, the target is that comments feed plus
 `#a8Kd03XpQz-k2m9x`.
 
 **6. Edit or delete (optional).** If the group sets `allowEdit`, Alice changes the item in her feed and
 sends the same webmention again. If it sets `allowDelete`, she removes the item from her feed and sends
-it again.
+it again. To stop reply mentions for her post, she adds `notifyReplies: false` to it and sends it again;
+that works in every group.
 
 ### Content rules
 
@@ -282,16 +470,20 @@ content are kept.
 
 ## Feed extensions
 
-Every feed, including archives and comment feeds, describes the group's submission rules. A client
-can post and comment using only what the feed contains. rssmention uses two vocabularies:
+Every feed except the archives, which RFC-13 leaves to the feed file, describes the group's submission
+rules. A client can post and comment using only what the feed contains. rssmention uses three
+vocabularies:
 
 - **Source**: the [RSS `source:` namespace](http://source.scripting.com/) and its JSON Feed equivalent
   `_source`, defined in [RFC-1: Source for JSON Feeds](https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md).
   It covers `markdown`, `accounts`, `inReplyTo` and `comments`. RFC-1 maps each `source:` element to a
   `_source` field, so both formats have the same content.
 - **rssmention** (`https://rssmention.bigwide.net/`): `submissions` (the endpoint and rules) and
-  `commenting` (whether a post accepts comments). In RSS these use the `rm:` prefix. In JSON Feed they
-  are `_submissions` and `_commenting`, each with `about` set to the namespace URL.
+  `commenting` (whether a post accepts comments, and whether an author wants reply mentions). In RSS these
+  use the `rm:` prefix. In JSON Feed they are `_submissions` and `_commenting`, each with `about` set to
+  the namespace URL.
+- **Archives**: [RFC-13](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md)'s
+  `_archive` in JSON Feed, [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) in RSS. See [Archives](#archives).
 
 ### JSON Feed
 
@@ -304,23 +496,23 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
   "description": "Discussions about RSS, podcasts, open social networks and similar technology",
   "home_page_url": "https://rm.example.org/groups/twowaves/posts.json",
   "feed_url": "https://rm.example.org/groups/twowaves/posts.json",
-  "next_url": "https://rm.example.org/groups/twowaves/archive/posts-3.json",
+  "next_url": "https://rm.example.org/groups/twowaves/archive/posts.000002.json",
   "_submissions": {
     "about": "https://rssmention.bigwide.net/",
-    "url": "https://rm.example.org/groups/twowaves/mention",
+    "url": "https://rm.example.org/groups/twowaves/comment",
     "tos": "https://twowavesandadot.blog/discussion/tos.html",
     "policies": {
       "posts": {
         "minLength": 10, "maxLength": 8000, "urlAutoLinking": true, "allowStyle": true, "allowLinks": true,
         "allowCode": true, "allowQuote": false, "allowImages": false, "allowTables": false,
         "allowLists": true, "allowHeadlines": true, "requireSocialSpec": true, "title": "required",
-        "allowEdit": false, "allowDelete": false, "commentLimit": 1000
+        "allowEdit": false, "allowDelete": false
       },
       "comments": {
         "minLength": 10, "maxLength": 4000, "urlAutoLinking": true, "allowStyle": true, "allowLinks": true,
         "allowCode": true, "allowQuote": false, "allowImages": false, "allowTables": false,
         "allowLists": false, "allowHeadlines": false, "requireSocialSpec": true, "title": "none",
-        "allowEdit": false, "allowDelete": false, "commentLimit": 20, "maxDepth": 5
+        "allowEdit": false, "allowDelete": false, "commentLimit": 1000, "maxDepth": 5
       }
     },
     "republish": "full"
@@ -328,6 +520,12 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
   "_source": {
     "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md",
     "accounts": { "socialspec": "@twowavesandadot.blog" }
+  },
+  "_archive": {
+    "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md",
+    "archive_url": "https://rm.example.org/groups/twowaves/archive/posts.000002.json",
+    "archive_template": "https://rm.example.org/groups/twowaves/archive/posts.{number}.json",
+    "archive_size": 50
   },
   "items": [{
     "id": "a8Kd03XpQz",
@@ -346,13 +544,16 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
         "total": 7
       }
     },
+    "_archive": { "index": 117 },
     "_commenting": { "about": "https://rssmention.bigwide.net/", "allowComments": true }
   }]
 }
 ```
 
 A comment in `/groups/twowaves/comments/a8Kd03XpQz/comments.json` also has `_source.inReplyTo`, which
-points to its parent. It has no `title` and no `_commenting`:
+points to its parent, with the feed that contains it and a title: the feed's title for a comment on a
+post, the parent's own title (if any) for a reply to a comment. It has no `title`, and `_commenting` only
+if its author asked for `notifyReplies: false`:
 
 ```json
 {
@@ -363,7 +564,11 @@ points to its parent. It has no `title` and no `_commenting`:
   "_source": {
     "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md",
     "accounts": { "socialspec": "@bob.example.net" },
-    "inReplyTo": "https://rm.example.org/groups/twowaves/posts.json#a8Kd03XpQz",
+    "inReplyTo": {
+      "value": "https://rm.example.org/groups/twowaves/archive/posts.000002.json#a8Kd03XpQz",
+      "feedUrl": "https://rm.example.org/groups/twowaves/archive/posts.000002.json",
+      "feedTitle": "Two Waves RSS Discussion"
+    },
     "comments": {
       "feedUrl": "https://rm.example.org/groups/twowaves/comments/a8Kd03XpQz/a8Kd03XpQz-k2m9x/comments.json",
       "count": 1
@@ -374,25 +579,28 @@ points to its parent. It has no `title` and no `_commenting`:
 
 | Field | Where | Meaning |
 |---|---|---|
-| `_submissions.url` | feed | webmention endpoint for posts and comments |
+| `_submissions.url` | feed | webmention endpoint for posts and comments (`…/comment`) |
 | `_submissions.tos` | feed | terms of service, if configured |
-| `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `rssmention.example.json5`). For feeds, `comments` also has `threadLimit`, the maximum number of comments per post |
-| `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `republish` is always `"link"`. Not part of RFC-4 yet |
+| `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `rssmention.example.json5`). `comments` also has `commentLimit`, the maximum number of comments per post, and `maxDepth` |
+| `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `url` is the mention endpoint (`…/mention`), `republish` is always `"link"`. Not part of RFC-4 yet |
 | `_submissions.republish` | feed | always `"full"`: submissions are republished in full in this feed |
 | `_source.accounts.socialspec` | feed, item | the group's account (feed) or the verified author account (item). RFC-1 map form |
 | `_source.markdown` | item | the Markdown the author submitted, if any. `content_html` is always set |
-| `_source.inReplyTo` | comment | the parent post or comment: its feed URL plus `#guid` |
+| `_source.inReplyTo` | comment | the parent post or comment: `value` is its address (a group post's archive, else the feed that contains it, plus `#guid`), `feedUrl` that feed, `feedTitle` the feed's title (post) or the parent's title (comment, if it has one) |
 | `_source.comments.feedUrl` | item | the feed with the direct replies. Use it plus `#guid` as the target of a reply |
 | `_source.comments.count` | item | number of direct replies |
-| `_source.comments.total` | post | number of comments on all levels (limit: `posts.commentLimit`) |
+| `_source.comments.total` | post | number of comments on all levels (limit: `comments.commentLimit`) |
 | `_commenting.allowComments` | post | `false` if an admin closed the post for comments |
+| `_commenting.notifyReplies` | item | `false` if the author doesn't want reply mentions; missing otherwise |
 | `_mention.republish` | mention | marks a mention, which is republished as a link only (`"link"`); RSS: `<rm:mention republish="link"/>`. Not part of RFC-4 yet |
-| `next_url` | feed | the next older archive page |
+| `next_url` | feed, archive | the newest archive (feed file), the next older archive (archive) |
+| `_archive` | feed, archive, post | RFC-13, see [Archives](#archives) |
 
 When submitting, the client feed uses the same fields: `_source.inReplyTo`, `_source.markdown` and
 `_source.accounts`. rssmention also accepts the RFC-1 list form of `accounts`
 (`[{"service": "socialspec", "name": "@host"}]`) and `inReplyTo` as an object with `value`. A post
-can set `_commenting.allowComments: false` to start with comments disabled.
+can set `_commenting.allowComments: false` to start with comments disabled, and any item
+`_commenting.notifyReplies: false`.
 
 ### RSS
 
@@ -407,20 +615,19 @@ The same post in `/groups/twowaves/posts.xml`:
 <link>https://rm.example.org/groups/twowaves/posts.xml</link>
 <description>Discussions about RSS, podcasts, open social networks and similar technology</description>
 <atom:link rel="self" href="https://rm.example.org/groups/twowaves/posts.xml" type="application/rss+xml"/>
-<atom:link rel="webmention" href="https://rm.example.org/groups/twowaves/mention"/>
-<atom:link rel="prev-archive" href="https://rm.example.org/groups/twowaves/archive/posts-3.xml"/>
+<atom:link rel="webmention" href="https://rm.example.org/groups/twowaves/comment"/>
+<atom:link rel="prev-archive" href="https://rm.example.org/groups/twowaves/archive/posts.000002.xml"/>
 <source:account service="socialspec">@twowavesandadot.blog</source:account>
 <rm:submissions>
-  <rm:url>https://rm.example.org/groups/twowaves/mention</rm:url>
+  <rm:url>https://rm.example.org/groups/twowaves/comment</rm:url>
   <rm:tos>https://twowavesandadot.blog/discussion/tos.html</rm:tos>
   <rm:policies type="posts" minLength="10" maxLength="8000" urlAutoLinking="true" allowStyle="true" allowLinks="true"
     allowCode="true" allowQuote="false" allowImages="false" allowTables="false" allowLists="true"
-    allowHeadlines="true" requireSocialSpec="true" title="required" allowEdit="false" allowDelete="false"
-    commentLimit="1000"/>
+    allowHeadlines="true" requireSocialSpec="true" title="required" allowEdit="false" allowDelete="false"/>
   <rm:policies type="comments" minLength="10" maxLength="4000" urlAutoLinking="true" allowStyle="true" allowLinks="true"
     allowCode="true" allowQuote="false" allowImages="false" allowTables="false" allowLists="false"
     allowHeadlines="false" requireSocialSpec="true" title="none" allowEdit="false" allowDelete="false"
-    commentLimit="20" maxDepth="5"/>
+    commentLimit="1000" maxDepth="5"/>
   <rm:republish>full</rm:republish>
 </rm:submissions>
 <item>
@@ -439,15 +646,40 @@ The same post in `/groups/twowaves/posts.xml`:
 </rss>
 ```
 
-Comments in RSS also have `<source:inReplyTo>`. RSS has no field for the total comment count. Archive
-pages contain `<fh:archive/>` (RFC 5005).
+Comments in RSS also have `<source:inReplyTo>`, with the feed and the title as attributes:
+`<source:inReplyTo feedUrl="…/archive/posts.000002.xml" feedTitle="Two Waves RSS Discussion">…/archive/posts.000002.xml#a8Kd03XpQz</source:inReplyTo>`.
+RSS has no field for the total comment count, nor for indexes.
+
+### Archives
+
+Every post of a group stays in an archive forever, as
+[RFC-13](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md) describes for JSON Feed
+and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) for RSS:
+
+- The archives are `/groups/<group>/archive/posts.<number>.(json|xml)`, numbered from `000000` for the
+  oldest. Each holds 50 posts, newest first. New posts go into the newest archive; the next archive starts
+  when it is full. Posts never move to another archive, so a post's address, its archive plus `#guid`,
+  never changes. rssmention uses it as `pubUrl`, in `inReplyTo` and as the `source` of RFC-11 mentions.
+  Archives change only when a post in them is edited or deleted, and are never deleted.
+- The posts feed holds copies of the newest 50 posts. In JSON, its `_archive` has `archive_url` (the
+  newest archive, also in `next_url`), `archive_template` and `archive_size: 50`. In RSS,
+  `<atom:link rel="prev-archive">` names the newest archive.
+- An archive's `_archive` has `updates_url` (the posts feed), `number` and, in the newest archive,
+  `next_index`. Its `next_url` names the next older archive. In RSS, an archive has `<fh:archive/>`,
+  `<atom:link rel="current">` for the posts feed and `<atom:link rel="prev-archive">` for the next older
+  archive. Archives carry no `submissions`.
+- Every post has an index, `_archive.index`, from 0 for the group's first post. It never changes, and the
+  index of a deleted post is not used again.
 
 ## Storage
 
 ```
 $RSSMENTION_VAR/groups/<group>/  or  $RSSMENTION_VAR/comments/<feed>/
-  group-submissions.json, group-failed.json, group-published.json    groups: latest 50, newest first
-  archive/group-<log>-<n>.json                                        groups: 50 items per file
+  group-failed.json, group-published.json                             groups: latest 50, newest first
+  queue.json                                                          the moderation queue: waiting submissions, entries for review
+  moderation-tokens.json                                              tokens used by the model, per day
+  archive/group-<log>-<n>.json                                        groups: 50 items per file, n from 1;
+                                                                      group-published-<n> is archive n - 1
   comments/<post>/post.json                                           archive no., reply counts, allowComments
   comments/<post>/comments-published-<parent>.json                    direct replies to <parent>
   comments/<post>/comments-failed-<parent>.json                       latest 50 failed replies

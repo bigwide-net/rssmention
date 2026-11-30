@@ -1,7 +1,8 @@
 // Subset of t-lib-backend/server/exceptions.ts (mono repo), plus rssmention-specific errors.
 
 export class HttpError extends Error {
-    constructor(public name: string, public statusCode: number, message: string, public extraData?: any) {
+    // headers: set on the error response, e.g. WWW-Authenticate
+    constructor(public name: string, public statusCode: number, message: string, public extraData?: any, public headers?: Record<string, string>) {
         super(message);
     }
 }

@@ -222,6 +222,26 @@ function validateTokens(tokens: Token[], rules: SubmissionRules): Token[] | Cont
     return out;
 }
 
+/**
+ * Removes the fallback HTML of RFC-9 actions (RFC-8: elements with the class `without-extension-actions`)
+ * with their content. Posts and comments carry no actions: whatever a submission says about actions
+ * would be misleading on this site, so it is dropped silently.
+ */
+function dropActionFallbacks(tokens: Token[]): Token[] {
+    const out: Token[] = [];
+    let depth = 0;
+    for (const t of tokens) {
+        if (depth) {
+            if (t.type == 'open') depth++;
+            else if (t.type == 'close') depth--;
+            continue;
+        }
+        if (t.type == 'open' && (t.attrs.class ?? '').split(/\s+/).includes('without-extension-actions')) depth = 1;
+        else out.push(t);
+    }
+    return out;
+}
+
 // Removes <br> runs longer than MAX_CONSECUTIVE_BR (whitespace in between doesn't break a run).
 function collapseBreaks(tokens: Token[]): Token[] {
     const out: Token[] = [];
@@ -318,7 +338,7 @@ export function processContent(input: ContentInput, rules: SubmissionRules, kind
 
     const tokens = tokenize(html);
     if (!Array.isArray(tokens)) return tokens;
-    const validated = validateTokens(tokens, rules);
+    const validated = validateTokens(dropActionFallbacks(tokens), rules);
     if (!Array.isArray(validated)) return validated;
     let result = collapseBreaks(validated);
     const formatFailure = checkFormatting(result);

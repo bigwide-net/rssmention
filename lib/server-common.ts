@@ -17,7 +17,7 @@ export interface IncomingHttpRequest {
 
 // A handler result that is sent as-is instead of being JSON-encoded.
 export class RawResponse {
-    constructor(public body: string, public contentType: string) {}
+    constructor(public body: string | Buffer, public contentType: string) {}
 }
 
 export const time = {

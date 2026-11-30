@@ -10,7 +10,8 @@ export const BLOG_XML = 'https://blog.example/feed.xml';
 export const BLOG_JSON = 'https://blog.example/feed.json';
 
 // A config with the group "twowaves" and the feedComments space "blog" (feed BLOG_XML / BLOG_JSON).
-export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}): { config: Config, cleanup: () => void } {
+// RFC-11 mentions are not sent unless `top` sets sendMentions.
+export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}, top: any = {}): { config: Config, cleanup: () => void } {
     const varDir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-test-'));
     const group = {
         name: 'Two Waves RSS Discussion',
@@ -22,9 +23,8 @@ export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}): {
         submissionRules: {
             general: { minLength: 0, maxLength: 4000, requireSocialSpec: true, title: 'allowed', ...groupOverrides.submissionRules?.general },
             posts: groupOverrides.submissionRules?.posts === false ? false
-                : { title: 'required', maxLength: 8000, allowHeadlines: true, commentLimit: 1000, ...groupOverrides.submissionRules?.posts },
-            comments: { title: 'none', commentLimit: 20, ...groupOverrides.submissionRules?.comments },
-            ...(groupOverrides.submissionRules?.moderationLLM ? { moderationLLM: groupOverrides.submissionRules.moderationLLM } : {}),
+                : { title: 'required', maxLength: 8000, allowHeadlines: true, ...groupOverrides.submissionRules?.posts },
+            comments: { title: 'none', ...groupOverrides.submissionRules?.comments },
         },
     };
     const blog = {
@@ -35,7 +35,7 @@ export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}): {
         ...feedOverrides,
         submissionRules: { general: { minLength: 0 }, ...feedOverrides.submissionRules },
     };
-    const config = parseConfig(JSON.stringify({ baseUrl: BASE, groups: { twowaves: group }, feedComments: { blog } }), { RSSMENTION_VAR: varDir });
+    const config = parseConfig(JSON.stringify({ baseUrl: BASE, sendMentions: false, ...top, groups: { twowaves: group }, feedComments: { blog } }), { RSSMENTION_VAR: varDir });
     setConfig(config);
     return { config, cleanup: () => rmSync(varDir, { recursive: true, force: true }) };
 }

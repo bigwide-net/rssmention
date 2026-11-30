@@ -20,7 +20,6 @@ describe('feedComments', () => {
     let cleanup: () => void;
     let app: ReturnType<typeof createApp>;
     let sources: Record<string, { status: number, body: string }>;
-    let moderationAnswer: { ok: true } | { ok: false, code: 'moderation-rejected' | 'moderation-unavailable', text: string };
     const originalDeps = { ...processorDeps };
 
     function setup(feedOverrides: any = {}) {
@@ -36,13 +35,11 @@ describe('feedComments', () => {
     beforeEach(() => {
         setup();
         sources = { [BLOG_JSON]: { status: 200, body: blogFeed([blogPost()]) } };
-        moderationAnswer = { ok: true };
         processorDeps.fetchFeed = async (source: string) => {
             const url = new URL(source);
             url.hash = '';
             return sources[url.href] ?? { status: 404, body: '' };
         };
-        processorDeps.moderate = async () => moderationAnswer;
     });
 
     afterEach(async () => {
@@ -62,11 +59,14 @@ describe('feedComments', () => {
         html: `<p>As <a href="${POST_URL}">the blog</a> says, feeds are great.</p>`, ...overrides,
     });
 
-    const mention = (source: string, target: string) =>
-        request(app).post('/comments/blog/mention').type('form').send({ source, target });
+    const send = (endpoint: 'comment' | 'mention', source: string, target: string) =>
+        request(app).post(`/comments/blog/${endpoint}`).type('form').send({ source, target });
+    const comment = (source: string, target: string) => send('comment', source, target);
+    const mention = (source: string, target: string) => send('mention', source, target);
 
-    async function submit(source: string, target: string) {
-        const res = await mention(source, target);
+    async function submit(source: string, target: string, endpoint: 'comment' | 'mention' = 'comment') {
+        const res = await send(endpoint, source, target);
+        expect(res.body.message).toBeUndefined();
         expect(res.status).toBe(201);
         await whenIdle();
         const status = await request(app).get(`/comments/blog/status/${res.body.guid}`);
@@ -82,7 +82,7 @@ describe('feedComments', () => {
 
     async function publishMention(item: Partial<FeedItemSpec> = {}) {
         sources[CAROL] = { status: 200, body: rssFeed([carolPost(item)]) };
-        return submit(`${CAROL}#${item.guid ?? 'cp1'}`, `${BLOG_XML}#post-42`);
+        return submit(`${CAROL}#${item.guid ?? 'cp1'}`, `${BLOG_XML}#post-42`, 'mention');
     }
 
     const feed = async (path: string) => (await request(app).get(path)).body;
@@ -96,11 +96,11 @@ describe('feedComments', () => {
             expect(status).toEqual({ status: 'success', pubDate: expect.any(String), pubUrl: `${C}/post/post-42.json#${guid}` });
 
             const res = await request(app).get('/comments/blog/post/post-42.json');
-            expect(res.headers.link).toBe(`<${C}/mention>; rel="webmention"`);
+            expect(res.headers.link).toBe(`<${C}/comment>; rel="webmention"`);
             expect(res.body).toMatchObject({
                 title: 'The Blog: replies to a post',
                 feed_url: `${C}/post/post-42.json`,
-                _submissions: { url: `${C}/mention`, policies: { comments: { requireSocialSpec: true, title: 'none', threadLimit: 1000 } }, republish: 'full' },
+                _submissions: { url: `${C}/comment`, policies: { comments: { requireSocialSpec: true, title: 'none', commentLimit: 1000 } }, republish: 'full' },
                 _source: { accounts: { socialspec: '@blog.example' } },
             });
             expect(res.body._submissions.policies.posts).toBeUndefined();
@@ -114,14 +114,14 @@ describe('feedComments', () => {
                     about: expect.any(String),
                     markdown: 'Comment c1',
                     accounts: { socialspec: '@bob.example' },
-                    inReplyTo: `${BLOG_JSON}#post-42`,
+                    inReplyTo: { value: `${BLOG_JSON}#post-42`, feedUrl: BLOG_JSON, feedTitle: 'The Blog' },
                     comments: { feedUrl: `${C}/comment/${guid}.json`, count: 0 },
                 },
             }]);
             expect(await readPostMeta(S, POST)).toMatchObject({ external: 'post-42', externalUrl: POST_URL, archive: 0, total: 1 });
 
             const xml = (await request(app).get('/comments/blog/post/post-42.xml')).text;
-            expect(xml).toContain(`<source:inReplyTo>${BLOG_XML}#post-42</source:inReplyTo>`);
+            expect(xml).toContain(`<source:inReplyTo feedUrl="${BLOG_XML}" feedTitle="The Blog">${BLOG_XML}#post-42</source:inReplyTo>`);
             expect(xml).toContain(`<source:comments count="0" feedUrl="${C}/comment/${guid}.xml"/>`);
         });
 
@@ -134,12 +134,12 @@ describe('feedComments', () => {
 
             const replies = await feed(`/comments/blog/comment/${c1}.json`);
             expect(replies.items.map((i: any) => i.id)).toEqual([c2]);
-            expect(replies.items[0]._source.inReplyTo).toBe(`${C}/post/post-42.json#${c1}`);
-            expect((await feed(`/comments/blog/comment/${c2}.json`)).items[0]._source.inReplyTo).toBe(`${C}/comment/${c1}.json#${c2}`);
+            expect(replies.items[0]._source.inReplyTo).toEqual({ value: `${C}/post/post-42.json#${c1}`, feedUrl: `${C}/post/post-42.json` });
+            expect((await feed(`/comments/blog/comment/${c2}.json`)).items[0]._source.inReplyTo.value).toBe(`${C}/comment/${c1}.json#${c2}`);
             expect((await feed('/comments/blog/post/post-42.json')).items[0]._source.comments.count).toBe(1);
 
-            expect((await mention(`${BOB}#x`, `${C}/comment/${c1}.json#${c3}`)).body.message).toContain('does not reference');
-            expect((await mention(`${BOB}#x`, `${C}/post/post-42.json`)).body.message).toContain('#guid');
+            expect((await comment(`${BOB}#x`, `${C}/comment/${c1}.json#${c3}`)).body.message).toContain('does not reference');
+            expect((await comment(`${BOB}#x`, `${C}/post/post-42.json`)).body.message).toContain('#guid');
             expect((await request(app).get(`/comments/blog/comment/${c1}-zzzzz.json`)).status).toBe(404);
         });
 
@@ -158,7 +158,7 @@ describe('feedComments', () => {
             expect((await request(app).get('/comments/blog/post/%01x.xml')).status).toBe(400);
             expect((await request(app).get('/comments/blog/post/p%C3%B6st.json')).status).toBe(400);
             expect((await request(app).get(`/comments/blog/post/${'x'.repeat(513)}.json`)).status).toBe(400);
-            expect((await mention(`${BOB}#x`, `${BLOG_JSON}#post%01`)).body.message).toContain('printable ASCII');
+            expect((await comment(`${BOB}#x`, `${BLOG_JSON}#post%01`)).body.message).toContain('printable ASCII');
             expect((await request(app).get('/groups/blog/posts.json')).status).toBe(404);
             expect((await request(app).get('/comments/blog/post/post-42.html')).status).toBe(404);
         });
@@ -172,23 +172,23 @@ describe('feedComments', () => {
             const res = await feed(path);
             expect(res.items.map((i: any) => i.id)).toEqual([guid]);
             expect(res.feed_url).toBe(`${C}/post/https:%2F%2Fblog.example%2F%3Fp=42.json`);
-            expect(res.items[0]._source.inReplyTo).toBe(`${BLOG_JSON}#https://blog.example/?p=42`);
+            expect(res.items[0]._source.inReplyTo.value).toBe(`${BLOG_JSON}#https://blog.example/?p=42`);
         });
 
         it('rejects unknown posts, closed posts, unreadable feeds and wrong targets', async () => {
-            expect((await mention(`${BOB}#c1`, `${BLOG_XML}#nope`)).body.message).toContain('does not exist');
-            expect((await mention(`${BOB}#c1`, BLOG_XML)).body.message).toContain('#guid');
-            expect((await mention(`${BOB}#c1`, 'https://rm.example/groups/twowaves/posts.xml')).body.message).toContain('must be a post of');
+            expect((await comment(`${BOB}#c1`, `${BLOG_XML}#nope`)).body.message).toContain('does not exist');
+            expect((await comment(`${BOB}#c1`, BLOG_XML)).body.message).toContain('#guid');
+            expect((await comment(`${BOB}#c1`, 'https://rm.example/groups/twowaves/posts.xml')).body.message).toContain('must be a post of');
 
             sources[BLOG_JSON] = { status: 200, body: blogFeed([blogPost({ _commenting: { allowComments: false } })]) };
-            expect((await mention(`${BOB}#c1`, `${BLOG_XML}#post-42`)).body.message).toBe('Comments are disabled for this post');
+            expect((await comment(`${BOB}#c1`, `${BLOG_XML}#post-42`)).body.message).toBe('Comments are disabled for this post');
 
             // The feeds are tried in order until one can be read
             sources[BLOG_XML] = { status: 500, body: '' };
             sources[BLOG_JSON] = { status: 200, body: blogFeed([blogPost()]) };
             await publishComment('c1', `${BLOG_JSON}#post-42`);
             delete sources[BLOG_JSON];
-            expect((await mention(`${BOB}#c3`, `${BLOG_XML}#post-42`)).body.message).toContain('returned HTTP');
+            expect((await comment(`${BOB}#c3`, `${BLOG_XML}#post-42`)).body.message).toContain('returned HTTP');
         });
 
         it('applies the comment rules', async () => {
@@ -200,10 +200,10 @@ describe('feedComments', () => {
             expect((await readComments(S, POST, 'failed')).map(i => i.id)).toContain(guid);
         });
 
-        it('limits the comments per post with threadLimit', async () => {
-            setup({ submissionRules: { threadLimit: 1 } });
+        it('limits the comments per post with commentLimit', async () => {
+            setup({ submissionRules: { comments: { commentLimit: 1 } } });
             await publishComment('c1', `${BLOG_XML}#post-42`);
-            expect((await mention(`${BOB}#c2`, `${BLOG_XML}#post-42`)).body.message).toBe('The post has reached its limit of 1 comments');
+            expect((await comment(`${BOB}#c2`, `${BLOG_XML}#post-42`)).body.message).toBe('The post has reached its limit of 1 comments');
         });
 
         it('finds posts in archive pages of the feed', async () => {
@@ -212,12 +212,70 @@ describe('feedComments', () => {
             sources[ARCHIVE] = { status: 200, body: blogFeed([blogPost()]) };
             await publishComment('c1', `${BLOG_JSON}#post-42`);
             sources[ARCHIVE] = { status: 200, body: blogFeed([blogPost()], { next_url: 'https://other.example/feed.json' }) };
-            expect((await mention(`${BOB}#c2`, `${BLOG_JSON}#nope`)).body.message).toContain('could not be found');
+            expect((await comment(`${BOB}#c2`, `${BLOG_JSON}#nope`)).body.message).toContain('could not be found');
+        });
+
+        describe('RFC-13 archives', () => {
+            const ARCHIVE = 'https://blog.example/feed/feed.000001.json';
+            const archive = (items: any[], extra: any = {}) =>
+                blogFeed(items, { _archive: { updates_url: BLOG_JSON, number: 1 }, next_url: 'https://blog.example/feed/feed.000000.json', ...extra });
+
+            beforeEach(() => {
+                sources[BLOG_JSON] = { status: 200, body: blogFeed([{ id: 'new', content_html: '<p>x</p>' }], { _archive: { archive_url: ARCHIVE } }) };
+                sources[ARCHIVE] = { status: 200, body: archive([blogPost()]) };
+            });
+
+            it('finds posts in the archives of a feed file, from archive_url on', async () => {
+                await publishComment('c1', `${BLOG_JSON}#post-42`);
+                expect((await feed('/comments/blog/post/post-42.json')).items).toHaveLength(1);
+            });
+
+            it('accepts the address of a post in an archive as target', async () => {
+                const target = `${ARCHIVE}#post-42`;
+                const guid = await publishComment('c1', target);
+                expect(guid.startsWith(POST + '-')).toBe(true);
+                expect((await feed('/comments/blog/post/post-42.json')).items[0]._source.inReplyTo.value).toBe(`${BLOG_JSON}#post-42`);
+                expect(await readPostMeta(S, POST)).toMatchObject({ external: 'post-42', externalUrl: POST_URL, total: 1 });
+            });
+
+            it('rejects archive targets that are not archives of the feed, or lack the post', async () => {
+                expect((await comment(`${BOB}#c1`, `${ARCHIVE}#nope`)).body.message).toBe('The target post does not exist in the archive');
+                sources[ARCHIVE] = { status: 200, body: archive([blogPost()], { _archive: { updates_url: 'https://blog.example/other.json' } }) };
+                expect((await comment(`${BOB}#c1`, `${ARCHIVE}#post-42`)).body.message).toBe(`${ARCHIVE} is not an archive of ${BLOG_XML}`);
+                sources[ARCHIVE] = { status: 200, body: blogFeed([blogPost()]) };
+                expect((await comment(`${BOB}#c1`, `${ARCHIVE}#post-42`)).body.message).toBe(`${ARCHIVE} is not an archive of ${BLOG_XML}`);
+                expect((await comment(`${BOB}#c1`, 'https://elsewhere.example/feed.json#post-42')).body.message).toContain('must be a post of');
+                sources[ARCHIVE] = { status: 200, body: archive([blogPost({ _commenting: { allowComments: false } })]) };
+                expect((await comment(`${BOB}#c1`, `${ARCHIVE}#post-42`)).body.message).toBe('Comments are disabled for this post');
+            });
+        });
+
+        describe('RFC 5005 archives in RSS', () => {
+            const ARCHIVE = 'https://blog.example/archive/2.xml';
+            const rss = (links: string, items: string) => `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>The Blog</title>${links}${items}</channel></rss>`;
+            const post = `<item><guid>post-42</guid><link>${POST_URL}</link><description>Hello</description></item>`;
+
+            beforeEach(() => {
+                sources[BLOG_JSON] = { status: 404, body: '' };
+                sources[BLOG_XML] = { status: 200, body: rss(`<atom:link rel="prev-archive" href="${ARCHIVE}"/>`, '<item><guid>new</guid></item>') };
+                sources[ARCHIVE] = { status: 200, body: rss(`<atom:link rel="current" href="${BLOG_XML}"/>`, post) };
+            });
+
+            it('finds posts in the archives of the feed, from prev-archive on', async () => {
+                await publishComment('c1', `${BLOG_XML}#post-42`);
+                expect(await readPostMeta(S, POST)).toMatchObject({ externalUrl: POST_URL, total: 1 });
+            });
+
+            it('accepts the address of a post in an archive whose current link names the feed', async () => {
+                await publishComment('c1', `${ARCHIVE}#post-42`);
+                sources[ARCHIVE] = { status: 200, body: rss('', post) };
+                expect((await comment(`${BOB}#c2`, `${ARCHIVE}#post-42`)).body.message).toBe(`${ARCHIVE} is not an archive of ${BLOG_XML}`);
+            });
         });
 
         it('rejects comments when comments are disabled', async () => {
             setup({ submissionRules: { comments: false } });
-            expect((await mention(`${BOB}#c1`, `${BLOG_XML}#post-42`)).body.message).toBe('This feed does not accept comments');
+            expect((await comment(`${BOB}#c1`, `${BLOG_XML}#post-42`)).body.message).toBe('This feed does not accept comments');
             expect((await feed('/comments/blog/submissions.json'))._submissions.policies).toEqual({});
         });
     });
@@ -229,12 +287,12 @@ describe('feedComments', () => {
             const json = await feed('/comments/blog/submissions.json');
             expect(json._submissions).toEqual({
                 about: 'https://rssmention.bigwide.net/',
-                url: `${C}/mention`,
-                policies: { mentions: { republish: 'link' } },
+                url: `${C}/comment`,
+                policies: { mentions: { url: `${C}/mention`, republish: 'link' } },
                 republish: 'full',
             });
             const xml = (await request(app).get('/comments/blog/submissions.xml')).text;
-            expect(xml).toContain('<rm:policies type="mentions" republish="link"/>');
+            expect(xml).toContain(`<rm:policies type="mentions" url="${C}/mention" republish="link"/>`);
             expect(xml).not.toContain('type="comments"');
         });
 
@@ -250,7 +308,7 @@ describe('feedComments', () => {
                 content_html: '<p><a href="https://carol.example/2026/my-take">My take on the blog post</a></p>',
                 date_published: status.pubDate,
                 authors: [{ name: 'Carol' }],
-                _source: { about: expect.any(String), inReplyTo: `${BLOG_JSON}#post-42` },
+                _source: { about: expect.any(String), inReplyTo: { value: `${BLOG_JSON}#post-42`, feedUrl: BLOG_JSON, feedTitle: 'The Blog' } },
                 _mention: { about: 'https://rssmention.bigwide.net/', republish: 'link' },
             }]);
             expect(await readPostMeta(S, POST)).toMatchObject({ mentions: 1, total: 0 });
@@ -277,10 +335,11 @@ describe('feedComments', () => {
             expect((await feed('/comments/blog/post/post-42.json')).items).toEqual([]);
         });
 
-        it('does not accept replies to comments', async () => {
+        it('does not accept replies to comments, and accepts mentions only at the mention endpoint', async () => {
             const res = await mention(`${CAROL}#cp1`, `${C}/post/post-42.json#${POST}-aaaaa`);
             expect(res.status).toBe(400);
-            expect(res.body.message).toBe('The target comment does not exist');
+            expect(res.body.message).toBe('Mentions can only refer to posts of the feed');
+            expect((await comment(`${CAROL}#cp1`, `${BLOG_XML}#post-42`)).body.message).toBe('This feed does not accept comments');
         });
 
         it('updates mentions and deletes them when the link or the item is gone', async () => {
@@ -297,16 +356,17 @@ describe('feedComments', () => {
 
             await publishMention({ guid: 'cp2' });
             sources[CAROL] = { status: 410, body: '' };
-            expect((await submit(`${CAROL}#cp2`, `${BLOG_XML}#post-42`)).status).toEqual({ status: 'deleted' });
+            expect((await submit(`${CAROL}#cp2`, `${BLOG_XML}#post-42`, 'mention')).status).toEqual({ status: 'deleted' });
         });
 
         it('moderates mentions; admins can approve and delete them', async () => {
-            moderationAnswer = { ok: false, code: 'moderation-rejected', text: 'Spam.' };
+            setup({ moderation: { mode: 'manual' }, submissionRules: { comments: false, mentions: true } });
             const { guid, status } = await publishMention();
-            expect(status).toMatchObject({ status: 'failure', code: 'moderation-rejected' });
+            expect(status).toEqual({ status: 'pending' });
+            expect((await feed('/comments/blog/post/post-42.json')).items).toEqual([]);
             const auth = { Authorization: `Bearer ${ADMIN_TOKEN}` };
-            const post = await request(app).get('/comments/blog/admin/posts/post-42').set(auth);
-            expect(post.body.failedMentions.map((i: any) => i.id)).toEqual([guid]);
+            const queue = await request(app).get('/comments/blog/admin/submissions').set(auth);
+            expect(queue.body.items.map((i: any) => i.id)).toEqual([guid]);
 
             const approved = await request(app).post(`/comments/blog/admin/items/${guid}/approve`).set(auth);
             expect(approved.body).toMatchObject({ status: 'success', pubUrl: `${C}/post/post-42.json#${guid}` });
@@ -332,12 +392,11 @@ describe('feedComments', () => {
 
         it('announces both policies', async () => {
             const json = await feed('/comments/blog/submissions.json');
-            expect(json._submissions.policies).toEqual({ comments: expect.objectContaining({ requireSocialSpec: true }), mentions: { republish: 'link' } });
+            expect(json._submissions.policies).toEqual({ comments: expect.objectContaining({ requireSocialSpec: true }), mentions: { url: `${C}/mention`, republish: 'link' } });
         });
 
-        it('publishes comments as comments and other replies as mentions, and filters them', async () => {
+        it('publishes comments and mentions by their endpoint, and filters them', async () => {
             const comment = await publishComment('c1', `${BLOG_XML}#post-42`);
-            // A blog post with inReplyTo, but a title and no socialspec: not a valid comment, but a mention
             const m = await publishMention({ inReplyTo: `${BLOG_XML}#post-42` });
             expect(m.status).toMatchObject({ status: 'success', kind: 'mention' });
 
@@ -356,13 +415,22 @@ describe('feedComments', () => {
             expect(await readPostMeta(S, POST)).toMatchObject({ total: 1, mentions: 1 });
 
             // Replies to mentions are not possible
-            expect((await mention(`${BOB}#c9`, `${C}/post/post-42.json#${m.guid}`)).body.message).toBe('The target comment does not exist');
+            expect((await send('comment', `${BOB}#c9`, `${C}/post/post-42.json#${m.guid}`)).body.message).toBe('The target comment does not exist');
         });
 
-        it('reports the comment failure for items with inReplyTo that are neither', async () => {
-            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${BLOG_XML}#post-42`, { title: 'Title' })]) };
-            expect((await submit(`${BOB}#c1`, `${BLOG_XML}#post-42`)).status).toMatchObject({ status: 'failure', code: 'title-not-allowed' });
+        it('rejects a reply sent as comment that is no valid comment, even if it would be a valid mention', async () => {
+            // A blog post with inReplyTo, but a title and no socialspec
+            sources[CAROL] = { status: 200, body: rssFeed([carolPost({ inReplyTo: `${BLOG_XML}#post-42` })]) };
+            expect((await submit(`${CAROL}#cp1`, `${BLOG_XML}#post-42`)).status).toMatchObject({ status: 'failure', code: 'title-not-allowed' });
+            expect((await feed('/comments/blog/post/post-42.json')).items).toEqual([]);
             expect((await publishMention({ guid: 'x', html: '<p>Unrelated</p>' })).status).toMatchObject({ status: 'failure', code: 'mention-missing' });
+        });
+
+        it('keeps comments and mentions at their endpoint', async () => {
+            await publishComment('c1', `${BLOG_XML}#post-42`);
+            expect((await mention(`${BOB}#c1`, `${BLOG_XML}#post-42`)).body.message).toBe('This source was submitted as a comment; send it to the comment endpoint');
+            await publishMention();
+            expect((await comment(`${CAROL}#cp1`, `${BLOG_XML}#post-42`)).body.message).toBe('This source was submitted as a mention; send it to the mention endpoint');
         });
 
         it('keeps the kind of a comment when it is edited', async () => {
@@ -375,11 +443,10 @@ describe('feedComments', () => {
         });
 
         it('accepts mentions when the comment limit of the post is reached', async () => {
-            setup({ submissionRules: { mentions: true, threadLimit: 1 } });
+            setup({ submissionRules: { mentions: true, comments: { commentLimit: 1 } } });
             await publishComment('c1', `${BLOG_XML}#post-42`);
             expect((await publishMention()).status).toMatchObject({ status: 'success', kind: 'mention' });
-            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c2', `${BLOG_XML}#post-42`)]) };
-            expect((await submit(`${BOB}#c2`, `${BLOG_XML}#post-42`)).status).toMatchObject({ status: 'failure', code: 'comment-limit' });
+            expect((await comment(`${BOB}#c2`, `${BLOG_XML}#post-42`)).body.message).toBe('The post has reached its limit of 1 comments');
         });
     });
 

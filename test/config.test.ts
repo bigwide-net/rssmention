@@ -1,4 +1,4 @@
-import { ConfigError, DEFAULT_FEED_MODERATION_PROMPT, DEFAULT_MODERATION_PROMPT, parseConfig } from '../lib/config';
+import { ConfigError, moderatorHost, parseConfig } from '../lib/config';
 
 const minimal = (group: any = {}, top: any = {}) => JSON.stringify({
     baseUrl: 'https://rm.example/',
@@ -22,20 +22,21 @@ describe('parseConfig()', () => {
                         general: { maxLength: 4000, urlAutoLinking: true, allowStyle: true, allowLinks: true, allowCode: true,
                             allowQuote: false, allowImages: false, allowTables: false, allowLists: false, allowHeadlines: false,
                             requireSocialSpec: true, title: 'allowed' },
-                        posts: { title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true, commentLimit: 1000 },
-                        comments: { title: 'none', commentLimit: 20 },
-                        moderationLLM: "openai/gpt-6-luna",
-                        moderationPrompt: "Topic {topic}: {comment}",
+                        posts: { title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true },
+                        comments: { title: 'none', commentLimit: 500 },
                     },
+                    moderation: { mode: 'ai', model: 'openai/gpt-6-luna', autoApproveBelow: 0.2, criteria: 'No politics.' },
+                    moderators: ['@mod.example', 'https://other.example/'],
                 },
             },
         }`, {});
         expect(config.port).toBe(80);
         const g = config.groups.twowaves;
-        expect(g.posts).toMatchObject({ title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true, allowQuote: false, commentLimit: 1000, requireSocialSpec: true });
-        expect(g.comments).toMatchObject({ title: 'none', maxLength: 4000, allowHeadlines: false, allowLists: false, commentLimit: 20, maxDepth: 5 });
-        expect(g.moderationLLM).toBe('openai/gpt-6-luna');
-        expect(g.moderationPrompt).toBe('Topic {topic}: {comment}');
+        expect(g.posts).toMatchObject({ title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true, allowQuote: false, requireSocialSpec: true });
+        expect(g.posts).not.toHaveProperty('commentLimit');
+        expect(g.comments).toMatchObject({ title: 'none', maxLength: 4000, allowHeadlines: false, allowLists: false, commentLimit: 500, maxDepth: 5 });
+        expect(g.moderation).toEqual({ mode: 'ai', model: 'openai/gpt-6-luna', autoApproveBelow: 0.2, criteria: 'No politics.', dailyTokens: 500, review: false });
+        expect(g.moderators).toEqual(['mod.example', 'other.example']);
     });
 
     it('applies defaults', () => {
@@ -43,9 +44,82 @@ describe('parseConfig()', () => {
         expect(config.baseUrl).toBe('https://rm.example');
         expect(config.port).toBe(3040);
         expect(config.varDir).toBe('./var');
-        expect(config.groups.g.posts).toMatchObject({ commentLimit: 1000, allowEdit: false, allowDelete: false, title: 'allowed' });
-        expect(config.groups.g.comments).toMatchObject({ commentLimit: 20, maxDepth: 5 });
-        expect(config.groups.g.moderationPrompt).toBe(DEFAULT_MODERATION_PROMPT);
+        expect(config.sendMentions).toBe(true);
+        expect(config.groups.g.posts).toMatchObject({ allowEdit: false, allowDelete: false, title: 'allowed' });
+        expect(config.groups.g.comments).toMatchObject({ commentLimit: 1000, maxDepth: 5 });
+        expect(config.groups.g.moderation).toEqual({ mode: 'auto', model: 'openai/gpt-5-nano', autoApproveBelow: 0.1, criteria: '', dailyTokens: 500, review: false });
+        expect(config.groups.g.moderators).toEqual([]);
+        expect(config.moderators).toEqual([]);
+    });
+
+    it('parses moderators, globally and per space, as hosts', () => {
+        const config = parseConfig(minimal({ moderators: ['Tim.Example.com'] }, { moderators: ['@admin.example', 'https://bücher.example/'] }), {});
+        expect(config.moderators).toEqual(['admin.example', 'xn--bcher-kva.example']);
+        expect(config.groups.g.moderators).toEqual(['tim.example.com']);
+        for (const bad of ['', 'localhost', 'https://tim.example.com/path', 'tim@example.com', 42])
+            expect(() => parseConfig(minimal({ moderators: [bad] }), {})).toThrow('groups.g.moderators[0] must be a domain');
+        expect(() => parseConfig(minimal({}, { moderators: 'tim.example.com' }), {})).toThrow('moderators must be an array');
+        expect(moderatorHost('@tim.example.com')).toBe('tim.example.com');
+    });
+
+    it('validates the moderation settings', () => {
+        expect(parseConfig(minimal({ moderation: { mode: 'manual' } }), {}).groups.g.moderation.mode).toBe('manual');
+        expect(() => parseConfig(minimal({ moderation: { mode: 'llm' } }), {})).toThrow('moderation.mode must be auto, manual or ai');
+        expect(() => parseConfig(minimal({ moderation: { mode: 'ai', autoApproveBelow: 10 } }), {})).toThrow('autoApproveBelow must be a probability');
+        expect(() => parseConfig(minimal({ moderation: { dailyTokens: 0 } }), {})).toThrow('dailyTokens');
+        expect(() => parseConfig(minimal({ moderation: { criteria: 'x'.repeat(2001) } }), {})).toThrow('criteria');
+        expect(() => parseConfig(minimal({ moderation: { threshold: 0.5 } }), {})).toThrow('unknown key threshold');
+        expect(parseConfig(minimal({ moderation: { mode: 'ai', review: true } }), {}).groups.g.moderation.review).toBe(true);
+        expect(() => parseConfig(minimal({ moderation: { review: 'yes' } }), {})).toThrow('moderation.review must be a boolean');
+    });
+
+    it('rejects unknown keys in groups and their submissionRules', () => {
+        expect(() => parseConfig(minimal({ moderater: ['x.example'] }), {})).toThrow('groups.g: unknown key moderater');
+        expect(() => parseConfig(minimal({ submissionRules: { comment: {} } }), {})).toThrow('groups.g.submissionRules: unknown key comment');
+    });
+
+    describe('default', () => {
+        const withDefault = (defaults: any, groups: any, feedComments?: any) => parseConfig(JSON.stringify({
+            baseUrl: 'https://rm.example/', groups: { default: defaults, ...groups }, ...(feedComments ? { feedComments } : {}),
+        }), {});
+
+        it('is a template for all groups, not a group', () => {
+            const config = withDefault({
+                adminToken: 'abcdefghijklmn', topic: 'Default topic', moderators: ['mod.example'],
+                moderation: { mode: 'ai', criteria: 'Be nice.' },
+                submissionRules: { general: { maxLength: 3000, allowLinks: false }, posts: { title: 'required' } },
+            }, {
+                a: { name: 'A' },
+                b: {
+                    name: 'B', topic: 'Own topic', moderators: ['b.example'], moderation: { autoApproveBelow: 0.3 },
+                    submissionRules: { general: { allowLinks: true }, posts: false },
+                },
+            });
+            expect(Object.keys(config.groups)).toEqual(['a', 'b']);
+            const { a, b } = config.groups;
+            expect(a).toMatchObject({ name: 'A', topic: 'Default topic', adminToken: 'abcdefghijklmn', moderators: ['mod.example'], acceptPosts: true });
+            expect(a.moderation).toMatchObject({ mode: 'ai', criteria: 'Be nice.', autoApproveBelow: 0.1 });
+            expect(a.posts).toMatchObject({ maxLength: 3000, allowLinks: false, title: 'required' });
+            // Objects are merged key by key; arrays and other values are replaced
+            expect(b).toMatchObject({ topic: 'Own topic', moderators: ['b.example'], acceptPosts: false });
+            expect(b.moderation).toMatchObject({ mode: 'ai', criteria: 'Be nice.', autoApproveBelow: 0.3 });
+            expect(b.comments).toMatchObject({ maxLength: 3000, allowLinks: true });
+        });
+
+        it('applies per section', () => {
+            const config = withDefault({ adminToken: 'abcdefghijklmn', topic: 't' }, { a: { name: 'A' } }, {
+                default: { adminToken: 'feed-token-123456', submissionRules: { mentions: true } },
+                blog: { name: 'Blog', feeds: ['https://blog.example/feed.xml'] },
+            });
+            expect(config.feedComments.blog).toMatchObject({ adminToken: 'feed-token-123456', acceptMentions: true });
+            expect(Object.keys(config.feedComments)).toEqual(['blog']);
+        });
+
+        it('is validated with each entry', () => {
+            expect(() => withDefault({ topic: 't', adminToken: 'abcdefghijklmn', feeds: [] }, { a: { name: 'A' } })).toThrow('groups.a: unknown key feeds');
+            expect(() => withDefault([], { a: { name: 'A' } })).toThrow('groups.default must be an object');
+            expect(() => withDefault({ topic: 't' }, { a: { name: 'A' } })).toThrow('groups.a.adminToken');
+        });
     });
 
     it('lets environment variables override', () => {
@@ -53,11 +127,10 @@ describe('parseConfig()', () => {
         expect(config).toMatchObject({ varDir: '/data', port: 9000, baseUrl: 'https://other.example' });
     });
 
-    it('parses posts: false and rejects externalFeeds', () => {
+    it('parses posts: false', () => {
         const g = parseConfig(minimal(), {}).groups.g;
         expect(g).toMatchObject({ type: 'group', path: 'groups/g', acceptPosts: true, acceptComments: true, acceptMentions: false });
-        expect(parseConfig(minimal({ submissionRules: { posts: false } }), {}).groups.g).toMatchObject({ acceptPosts: false, posts: { commentLimit: 1000 } });
-        expect(() => parseConfig(minimal({ externalFeeds: ['https://blog.example/feed.xml'] }), {})).toThrow('feedComments');
+        expect(parseConfig(minimal({ submissionRules: { posts: false } }), {}).groups.g).toMatchObject({ acceptPosts: false, comments: { commentLimit: 1000 } });
     });
 
     describe('feedComments', () => {
@@ -73,15 +146,15 @@ describe('parseConfig()', () => {
             expect(config.feedComments.blog).toMatchObject({
                 type: 'feed', id: 'blog', path: 'comments/blog', name: 'Blog', topic: 'Blog', feeds: ['https://blog.example/feed.json'],
                 acceptPosts: false, acceptComments: true, acceptMentions: false,
-                comments: { title: 'none', requireSocialSpec: true, commentLimit: 20, maxDepth: 5 },
-                posts: { commentLimit: 1000 },
-                moderationPrompt: DEFAULT_FEED_MODERATION_PROMPT,
+                comments: { title: 'none', requireSocialSpec: true, commentLimit: 1000, maxDepth: 5 },
+                moderation: { mode: 'auto' },
             });
         });
 
-        it('enables mentions, disables comments and sets the thread limit', () => {
-            const blog = parseConfig(feedConfig({ submissionRules: { comments: false, mentions: true, threadLimit: 50 } }), {}).feedComments.blog;
-            expect(blog).toMatchObject({ acceptComments: false, acceptMentions: true, posts: { commentLimit: 50 } });
+        it('enables mentions, disables comments and sets the comment limit', () => {
+            const blog = parseConfig(feedConfig({ submissionRules: { comments: false, mentions: true } }), {}).feedComments.blog;
+            expect(blog).toMatchObject({ acceptComments: false, acceptMentions: true });
+            expect(parseConfig(feedConfig({ submissionRules: { comments: { commentLimit: 50 } } }), {}).feedComments.blog.comments.commentLimit).toBe(50);
             const rules = parseConfig(feedConfig({ submissionRules: { general: { maxLength: 500 }, comments: { requireSocialSpec: false, title: 'allowed' } } }), {}).feedComments.blog;
             expect(rules.comments).toMatchObject({ maxLength: 500, requireSocialSpec: false, title: 'allowed' });
         });
@@ -93,8 +166,8 @@ describe('parseConfig()', () => {
             expect(() => parseConfig(feedConfig({ feeds: ['https://x/feed#a'] }), {})).toThrow('without fragment');
             expect(() => parseConfig(feedConfig({ submissionRules: { mentions: 'yes' } }), {})).toThrow('mentions must be a boolean');
             expect(() => parseConfig(feedConfig({ submissionRules: { posts: {} } }), {})).toThrow('unknown key posts');
-            expect(() => parseConfig(feedConfig({ submissionRules: { threadLimit: -1 } }), {})).toThrow('threadLimit');
-            expect(() => parseConfig(feedConfig({ submissionRules: { general: { commentLimit: 3 } } }), {})).toThrow('threadLimit');
+            expect(() => parseConfig(feedConfig({ submissionRules: { threadLimit: 50 } }), {})).toThrow('unknown key threadLimit');
+            expect(() => parseConfig(feedConfig({ submissionRules: { general: { commentLimit: 3 } } }), {})).toThrow('only allowed in submissionRules.comments');
             expect(() => parseConfig(feedConfig({ adminToken: 'short' }), {})).toThrow('adminToken');
             const bad = JSON.stringify({ baseUrl: 'https://x', feedComments: { 'Bad/Id': { name: 'n', adminToken: 'abcdefghijklmn', feeds: ['https://x/f'] } } });
             expect(() => parseConfig(bad, {})).toThrow('feedComments ids');
@@ -116,6 +189,8 @@ describe('parseConfig()', () => {
         expect(() => parseConfig(minimal({ submissionRules: { posts: { maxLength: -1 } } }), {})).toThrow('maxLength');
         expect(() => parseConfig(minimal({ submissionRules: { comments: { minLength: 5000 } } }), {})).toThrow('minLength of comments must not exceed maxLength');
         expect(() => parseConfig(minimal({ submissionRules: { general: { maxDepth: 3 } } }), {})).toThrow('maxDepth');
+        expect(() => parseConfig(minimal({ submissionRules: { posts: { commentLimit: 3 } } }), {})).toThrow('commentLimit is only allowed in submissionRules.comments');
+        expect(() => parseConfig(minimal({}, { sendMentions: 'yes' }), {})).toThrow('sendMentions must be a boolean');
         expect(() => parseConfig(minimal({ submissionRules: { comments: { allowLinks: 'yes' } } }), {})).toThrow('allowLinks');
     });
 

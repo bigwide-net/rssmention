@@ -4,7 +4,7 @@
 import http from 'http';
 import https from 'https';
 import { isIP } from 'net';
-import { safeLookup } from './safe-target';
+import { checkTargetUrl, safeLookup } from './safe-target';
 
 export const MAX_FEED_BYTES = 1024 * 1024;
 export const FETCH_TIMEOUT_MS = 10_000;
@@ -38,39 +38,69 @@ export function checkSourceUrl(source: string): string | undefined {
     return undefined;
 }
 
-function fetchOnce(url: URL): Promise<{ status: number, location?: string, body: string, contentType?: string }> {
+export interface HttpRequestOptions {
+    method?: 'GET' | 'POST';
+    headers?: Record<string, string>;
+    body?: string;
+    maxBytes?: number;
+    timeoutMs?: number;
+}
+
+export interface HttpResponse {
+    status: number;
+    location?: string;
+    body: string;
+    headers: http.IncomingHttpHeaders;
+}
+
+const USER_AGENT = 'rssmention/1.0 (+https://rssmention.bigwide.net/)';
+
+/**
+ * One HTTP request without following redirects, to a public address only (unless private targets are
+ * allowed), with a size limit on the response body and a timeout.
+ */
+export function httpRequest(url: URL, options: HttpRequestOptions = {}): Promise<HttpResponse> {
+    const maxBytes = options.maxBytes ?? MAX_FEED_BYTES;
+    const timeout = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+    // IP-literal hosts never reach safeLookup, so private ones are refused here.
+    const problem = checkTargetUrl(url.href, allowPrivate());
+    if (problem) return Promise.reject(new FetchError(problem.message));
     return new Promise((resolve, reject) => {
         const client = url.protocol == 'https:' ? https : http;
-        const req = client.get(url, {
+        const req = client.request(url, {
+            method: options.method ?? 'GET',
             lookup: allowPrivate() ? undefined : (safeLookup as any),
-            timeout: FETCH_TIMEOUT_MS,
-            headers: { 'User-Agent': 'rssmention/1.0 (+https://rssmention.bigwide.net/)', 'Accept': 'application/rss+xml, application/feed+json, application/json, application/xml, text/xml, */*;q=0.1' },
+            timeout,
+            headers: { 'User-Agent': USER_AGENT, ...options.headers },
         }, res => {
             const status = res.statusCode ?? 0;
-            if (status >= 300 && status < 400) {
+            if (status >= 300 && status < 400 && res.headers.location !== undefined) {
                 res.resume();
-                resolve({ status, location: res.headers.location, body: '' });
+                resolve({ status, location: res.headers.location, body: '', headers: res.headers });
                 return;
             }
             let size = 0;
             const chunks: Buffer[] = [];
             res.on('data', (chunk: Buffer) => {
                 size += chunk.length;
-                if (size > MAX_FEED_BYTES) {
-                    req.destroy(new FetchError(`Feed exceeds ${MAX_FEED_BYTES} bytes`));
+                if (size > maxBytes) {
+                    req.destroy(new FetchError(`Response exceeds ${maxBytes} bytes`));
                     return;
                 }
                 chunks.push(chunk);
             });
-            res.on('end', () => resolve({ status, body: Buffer.concat(chunks).toString('utf8'), contentType: res.headers['content-type'] }));
+            res.on('end', () => resolve({ status, body: Buffer.concat(chunks).toString('utf8'), headers: res.headers }));
             res.on('error', reject);
         });
-        const deadline = setTimeout(() => req.destroy(new FetchError('Timeout fetching feed')), FETCH_TIMEOUT_MS);
+        const deadline = setTimeout(() => req.destroy(new FetchError(`Timeout fetching ${url.href}`)), timeout);
         req.on('close', () => clearTimeout(deadline));
-        req.on('timeout', () => req.destroy(new FetchError('Timeout fetching feed')));
+        req.on('timeout', () => req.destroy(new FetchError(`Timeout fetching ${url.href}`)));
         req.on('error', reject);
+        req.end(options.body);
     });
 }
+
+const FEED_ACCEPT = 'application/rss+xml, application/feed+json, application/json, application/xml, text/xml, */*;q=0.1';
 
 export async function fetchFeed(source: string): Promise<FetchResult> {
     let url = new URL(source);
@@ -80,12 +110,12 @@ export async function fetchFeed(source: string): Promise<FetchResult> {
         if (problem) throw new FetchError(problem);
         let res;
         try {
-            res = await fetchOnce(url);
+            res = await httpRequest(url, { headers: { Accept: FEED_ACCEPT } });
         } catch (err: any) {
             throw err instanceof FetchError ? err : new FetchError(`Could not fetch ${url.href}: ${err.message}`);
         }
         if (res.location === undefined)
-            return { status: res.status, body: res.body, contentType: res.contentType };
+            return { status: res.status, body: res.body, contentType: res.headers['content-type'] };
         if (redirects >= MAX_REDIRECTS)
             throw new FetchError('Too many redirects');
         url = new URL(res.location, url);

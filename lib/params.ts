@@ -53,12 +53,15 @@ export function checkFeedFile(s: unknown, name: string): { base: string, format:
     return { base: m[1], format: m[2] as FeedFormat };
 }
 
-/** An archive file name like "posts-3.xml": the archive number and the format. Unknown files are 404. */
+/**
+ * An archive of the posts feed: RFC-13 posts.<number>.(json|xml), number from 0 with at least six digits.
+ * Returns the archive file number n (from 1). Unknown files are 404.
+ */
 export function checkArchiveFile(s: unknown, name: string): { n: number, format: FeedFormat } {
-    const m = typeof s == 'string' ? /^posts-(\d{1,9})\.(json|xml)$/.exec(s) : null;
-    if (!m)
+    const m = typeof s == 'string' ? /^posts\.(\d{6,9})\.(json|xml)$/.exec(s) : null;
+    if (!m || String(Number(m[1])).padStart(6, '0') != m[1])
         throw new NotFoundError(`Unknown ${name}`);
-    return { n: Number(m[1]), format: m[2] as FeedFormat };
+    return { n: Number(m[1]) + 1, format: m[2] as FeedFormat };
 }
 
 /** A path segment that names one of a fixed set of resources. Unknown names are 404. */

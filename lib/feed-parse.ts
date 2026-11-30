@@ -1,6 +1,6 @@
 // Parses submitted RSS 2.0 and JSON feeds into a normalized form. Only the fields rssmention needs
-// are extracted: the source namespace (RSS) and Downread RFC-1 `_source` (JSON) supply Markdown,
-// accounts and inReplyTo.
+// are extracted: the source namespace (RSS) and RFC-1 `_source` (JSON) supply Markdown, accounts and
+// inReplyTo; RFC-4 `commenting` the item's flags; RFC-13 `_archive` the links between archives.
 import { XMLParser } from 'fast-xml-parser';
 import { cleanLine, cleanText, MAX_FEED_FIELD_LENGTH, MAX_NAME_LENGTH } from './sanitize';
 
@@ -18,18 +18,27 @@ export interface SourceItem {
     text?: string;          // JSON Feed content_text
     authorName?: string;
     socialSpec?: string;    // socialspec account, item-level or inherited from the feed
+    ownSocialSpec?: string; // socialspec account of the item itself
     inReplyTo?: string;
     pubDate?: Date;
     url?: string;
     allowComments?: boolean;
+    notifyReplies?: boolean;
 }
 
 export interface SourceFeed {
     format: 'rss' | 'json';
     title?: string;
     items: SourceItem[];
-    // the next (older) page of a paged feed: JSON next_url, RSS <atom:link rel="next">
+    // the next (older) page of a paged feed: JSON next_url (or RFC-13 _archive.archive_url in a feed
+    // file), RSS <atom:link rel="next"> or RFC 5005 <atom:link rel="prev-archive">
     next?: string;
+    // the feed's own socialspec account
+    socialSpec?: string;
+    // true if the feed announces RFC-4 submissions
+    submissions: boolean;
+    // in an archive, the URL of the feed file: RFC-13 _archive.updates_url, RFC 5005 <atom:link rel="current">
+    updatesUrl?: string;
 }
 
 export class FeedParseError extends Error {}
@@ -121,24 +130,36 @@ function parseRss(xml: string): SourceFeed {
         const guid = itemGuid(text(item.guid) ?? text(item.link));
         if (!guid) continue;
         const commenting = get(item, RM_NS_URIS, 'commenting');
-        const allowComments = commenting && typeof commenting == 'object' ? text(get(commenting, RM_NS_URIS, 'allowComments')) : undefined;
+        const flag = (name: string) => {
+            const value = commenting && typeof commenting == 'object' ? text(get(commenting, RM_NS_URIS, name))?.toLowerCase() : undefined;
+            return value == 'true' ? true : value == 'false' ? false : undefined;
+        };
+        const ownSocialSpec = line(text(socialSpecOf(item)));
         items.push({
             guid,
             title: line(text(item.title)),
             html: multi(text(get(item, [CONTENT_NS], 'encoded')) ?? text(item.description)),
             markdown: multi(text(get(item, SOURCE_NS_URIS, 'markdown'))),
             authorName: line(text(get(item, [DC_NS], 'creator')) ?? text(item.author), MAX_NAME_LENGTH) ?? channelAuthor,
-            socialSpec: line(text(socialSpecOf(item))) ?? channelAccount,
+            socialSpec: ownSocialSpec ?? channelAccount,
+            ownSocialSpec,
             inReplyTo: line(text(get(item, SOURCE_NS_URIS, 'inReplyTo'))),
             pubDate: parseDate(text(item.pubDate)),
             url: line(text(item.link)),
-            allowComments: allowComments === undefined ? undefined : allowComments.toLowerCase() != 'false',
+            allowComments: flag('allowComments'),
+            notifyReplies: flag('notifyReplies'),
         });
     }
-    const next = asArray(get(channel, [ATOM_NS], 'link'))
-        .find(l => l && typeof l == 'object' && String(l['@_rel'] ?? '').toLowerCase() == 'next' && typeof l['@_href'] == 'string');
-    const nextUrl = line(next?.['@_href']);
-    return { format: 'rss', title: line(text(channel.title)), items, ...(nextUrl ? { next: nextUrl } : {}) };
+    const links = asArray(get(channel, [ATOM_NS], 'link'));
+    const link = (rel: string) => line(links.find(l => l && typeof l == 'object' && String(l['@_rel'] ?? '').toLowerCase() == rel && typeof l['@_href'] == 'string')?.['@_href']);
+    const next = link('next') ?? link('prev-archive');
+    const updatesUrl = link('current');
+    return {
+        format: 'rss', title: line(text(channel.title)), items, ...(next ? { next } : {}),
+        ...(channelAccount ? { socialSpec: channelAccount } : {}),
+        submissions: get(channel, RM_NS_URIS, 'submissions') !== undefined,
+        ...(updatesUrl ? { updatesUrl } : {}),
+    };
 }
 
 // RFC-1 accounts: the map form ({"socialspec": "@x"}), the list form ([{service, name}]) and the
@@ -181,7 +202,8 @@ function parseJson(body: string): SourceFeed {
         if (!guid) continue;
         const source = item._source && typeof item._source == 'object' ? item._source : {};
         const inReplyTo = typeof source.inReplyTo == 'string' ? source.inReplyTo : jsonString(source.inReplyTo?.value);
-        const allowComments = item._commenting?.allowComments;
+        const flag = (name: string) => typeof item._commenting?.[name] == 'boolean' ? item._commenting[name] as boolean : undefined;
+        const ownSocialSpec = line(jsonSocialSpec(source));
         items.push({
             guid,
             title: line(jsonString(item.title)),
@@ -189,15 +211,26 @@ function parseJson(body: string): SourceFeed {
             text: multi(jsonString(item.content_text)),
             markdown: multi(jsonString(source.markdown)),
             authorName: line(jsonString(item.authors?.[0]?.name) ?? jsonString(item.author?.name), MAX_NAME_LENGTH) ?? feedAuthor,
-            socialSpec: line(jsonSocialSpec(source)) ?? feedAccount,
+            socialSpec: ownSocialSpec ?? feedAccount,
+            ownSocialSpec,
             inReplyTo: line(inReplyTo),
             pubDate: parseDate(jsonString(item.date_published)),
             url: line(jsonString(item.url)),
-            allowComments: typeof allowComments == 'boolean' ? allowComments : undefined,
+            allowComments: flag('allowComments'),
+            notifyReplies: flag('notifyReplies'),
         });
     }
-    const next = typeof feed.next_url == 'string' ? line(feed.next_url) : undefined;
-    return { format: 'json', title: line(jsonString(feed.title)), items, ...(next ? { next } : {}) };
+    // A feed file with RFC-13 archives has no next_url; its older items start at the newest archive.
+    const archive = feed._archive && typeof feed._archive == 'object' ? feed._archive : {};
+    const urlField = (value: any) => typeof value == 'string' ? line(value) : undefined;
+    const next = urlField(feed.next_url) ?? urlField(archive.archive_url);
+    const updatesUrl = urlField(archive.updates_url);
+    return {
+        format: 'json', title: line(jsonString(feed.title)), items, ...(next ? { next } : {}),
+        ...(feedAccount ? { socialSpec: feedAccount } : {}),
+        submissions: !!feed._submissions && typeof feed._submissions == 'object',
+        ...(updatesUrl ? { updatesUrl } : {}),
+    };
 }
 
 export function parseFeed(body: string): SourceFeed {

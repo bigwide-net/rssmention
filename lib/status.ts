@@ -4,6 +4,7 @@ import { time } from './server-common';
 
 export type SubmissionStatus =
     | { status: 'waiting' }
+    | { status: 'pending' }
     | { status: 'success', pubDate: string, pubUrl?: string, kind?: 'mention' }
     | { status: 'deleted' }
     | { status: 'failure', code: string, text: string };

@@ -18,7 +18,6 @@ describe('rssmention API', () => {
     let cleanup: () => void;
     let app: ReturnType<typeof createApp>;
     let sources: Record<string, { status: number, body: string }>;
-    let moderationAnswer: { ok: true } | { ok: false, code: 'moderation-rejected' | 'moderation-unavailable', text: string };
     const originalDeps = { ...processorDeps };
     const originalNow = time.now;
 
@@ -31,13 +30,11 @@ describe('rssmention API', () => {
     beforeEach(() => {
         setup();
         sources = {};
-        moderationAnswer = { ok: true };
         processorDeps.fetchFeed = async (source: string) => {
             const url = new URL(source);
             url.hash = '';
             return sources[url.href] ?? { status: 404, body: '' };
         };
-        processorDeps.moderate = async () => moderationAnswer;
     });
 
     afterEach(async () => {
@@ -56,11 +53,11 @@ describe('rssmention API', () => {
         guid, markdown: `Comment ${guid}`, inReplyTo, account: '@bob.example', author: 'Bob', ...overrides,
     });
 
-    const mention = (source: string, target: string) =>
-        request(app).post('/groups/twowaves/mention').type('form').send({ source, target });
+    const comment = (source: string, target: string) =>
+        request(app).post('/groups/twowaves/comment').type('form').send({ source, target });
 
     async function submit(source: string, target: string) {
-        const res = await mention(source, target);
+        const res = await comment(source, target);
         expect(res.status).toBe(201);
         await whenIdle();
         const status = await request(app).get(`/groups/twowaves/status/${res.body.guid}`);
@@ -86,7 +83,7 @@ describe('rssmention API', () => {
     describe('posting to a group', () => {
         it('accepts a post, returns a status page and publishes it', async () => {
             sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
-            const res = await mention(ALICE, `${G}/posts.xml`);
+            const res = await comment(ALICE, `${G}/posts.xml`);
             expect(res.status).toBe(201);
             const guid = res.body.guid;
             expect(guid).toMatch(/^[0-9A-Za-z]{10}$/);
@@ -95,7 +92,7 @@ describe('rssmention API', () => {
 
             await whenIdle();
             const status = (await request(app).get(`/groups/twowaves/status/${guid}`)).body;
-            expect(status).toEqual({ status: 'success', pubDate: expect.any(String), pubUrl: `${G}/posts.json#${guid}` });
+            expect(status).toEqual({ status: 'success', pubDate: expect.any(String), pubUrl: `${G}/archive/posts.000000.json#${guid}` });
 
             const posts = await feed('/groups/twowaves/posts.json');
             expect(posts).toMatchObject({
@@ -105,9 +102,9 @@ describe('rssmention API', () => {
                 feed_url: `${G}/posts.json`,
                 _submissions: {
                     about: 'https://rssmention.bigwide.net/',
-                    url: `${G}/mention`,
+                    url: `${G}/comment`,
                     tos: 'https://twowaves.example/tos.html',
-                    policies: { posts: { maxLength: 8000, title: 'required', commentLimit: 1000 }, comments: { title: 'none', commentLimit: 20, maxDepth: 5 } },
+                    policies: { posts: { maxLength: 8000, title: 'required' }, comments: { title: 'none', commentLimit: 1000, maxDepth: 5 } },
                     republish: 'full',
                 },
                 _source: { accounts: { socialspec: '@twowaves.example' } },
@@ -124,9 +121,9 @@ describe('rssmention API', () => {
                     accounts: { socialspec: '@alice.example' },
                     comments: { feedUrl: `${G}/comments/${guid}/comments.json`, count: 0, total: 0 },
                 },
+                _archive: { index: 0 },
                 _commenting: { about: 'https://rssmention.bigwide.net/', allowComments: true },
             }]);
-            expect(await readLog('groups/twowaves', 'submissions')).toHaveLength(1);
             expect(await readLog('groups/twowaves', 'published')).toHaveLength(1);
             expect(await readLog('groups/twowaves', 'failed')).toHaveLength(0);
         });
@@ -135,10 +132,10 @@ describe('rssmention API', () => {
             const guid = await publishPost();
             const res = await request(app).get('/groups/twowaves/posts.xml');
             expect(res.headers['content-type']).toContain('application/rss+xml');
-            expect(res.headers.link).toBe(`<${G}/mention>; rel="webmention"`);
+            expect(res.headers.link).toBe(`<${G}/comment>; rel="webmention"`);
             const doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false }).parse(res.text);
             const channel = doc.rss.channel;
-            expect(channel['rm:submissions']['rm:url']).toBe(`${G}/mention`);
+            expect(channel['rm:submissions']['rm:url']).toBe(`${G}/comment`);
             expect(channel['rm:submissions']['rm:policies'].map((p: any) => p['@_type'])).toEqual(['posts', 'comments']);
             expect(channel['rm:submissions']['rm:policies'][0]['@_maxLength']).toBe('8000');
             expect(channel['rm:submissions']['rm:republish']).toBe('full');
@@ -161,7 +158,7 @@ describe('rssmention API', () => {
             sources[BOB] = { status: 200, body: JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', items: [{ id: 'x', title: 'T', content_html: '<p>x</p>', _commenting: { allowComments: false }, _source: { inReplyTo: `${G}/posts.json`, accounts: { socialspec: '@bob.example' } } }] }) };
             const { guid } = await submit(BOB, `${G}/posts.json`);
             expect((await readPostMeta('groups/twowaves', guid))?.allowComments).toBe(false);
-            expect((await mention(`${ALICE}#c`, `${G}/posts.json#${guid}`)).body.message).toBe('Comments are disabled for this post');
+            expect((await comment(`${ALICE}#c`, `${G}/posts.json#${guid}`)).body.message).toBe('Comments are disabled for this post');
         });
 
         it('writes rule failures to group-failed only', async () => {
@@ -170,25 +167,7 @@ describe('rssmention API', () => {
             expect(status).toEqual({ status: 'failure', code: 'title-required', text: 'Posts require a title' });
             const failed = await readLog('groups/twowaves', 'failed');
             expect(failed[0]).toMatchObject({ id: guid, _rssmention: { failure: { code: 'title-required' } } });
-            expect(await readLog('groups/twowaves', 'submissions')).toHaveLength(0);
             expect(await readLog('groups/twowaves', 'published')).toHaveLength(0);
-        });
-
-        it('writes moderation failures to group-submissions and group-failed', async () => {
-            moderationAnswer = { ok: false, code: 'moderation-rejected', text: 'Looks like spam.' };
-            sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
-            const { guid, status } = await submit(ALICE, `${G}/posts.xml`);
-            expect(status).toEqual({ status: 'failure', code: 'moderation-rejected', text: 'Looks like spam.' });
-            expect((await readLog('groups/twowaves', 'submissions'))[0].id).toBe(guid);
-            expect((await readLog('groups/twowaves', 'failed'))[0]._rssmention.failure).toEqual({ code: 'moderation-rejected', text: 'Looks like spam.' });
-            expect(await readLog('groups/twowaves', 'published')).toHaveLength(0);
-        });
-
-        it('passes title and markdown to moderation', async () => {
-            let moderated = '';
-            processorDeps.moderate = async (_g, text) => { moderated = text; return { ok: true }; };
-            await publishPost();
-            expect(moderated).toBe('Hello group\n\nMy **first** post');
         });
 
         it('requires a socialspec account on the host of the source', async () => {
@@ -248,39 +227,43 @@ describe('rssmention API', () => {
 
     describe('synchronous validation', () => {
         it('requires source and target', async () => {
-            expect((await request(app).post('/groups/twowaves/mention').type('form').send({ source: ALICE })).status).toBe(400);
-            expect((await request(app).post('/groups/twowaves/mention').send({ target: `${G}/posts.xml` })).status).toBe(400);
+            expect((await request(app).post('/groups/twowaves/comment').type('form').send({ source: ALICE })).status).toBe(400);
+            expect((await request(app).post('/groups/twowaves/comment').send({ target: `${G}/posts.xml` })).status).toBe(400);
         });
 
         it('accepts JSON bodies', async () => {
             sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
-            expect((await request(app).post('/groups/twowaves/mention').send({ source: ALICE, target: `${G}/posts.xml` })).status).toBe(201);
+            expect((await request(app).post('/groups/twowaves/comment').send({ source: ALICE, target: `${G}/posts.xml` })).status).toBe(201);
         });
 
         it('rejects bad sources', async () => {
-            expect((await mention('https://10.0.0.1/feed', `${G}/posts.xml`)).body.message).toContain('IP address');
-            expect((await mention('file:///etc/passwd', `${G}/posts.xml`)).status).toBe(400);
-            expect((await mention('https://rm.example/groups/twowaves/posts.xml', `${G}/posts.xml`)).body.message).toContain('this server');
+            expect((await comment('https://10.0.0.1/feed', `${G}/posts.xml`)).body.message).toContain('IP address');
+            expect((await comment('file:///etc/passwd', `${G}/posts.xml`)).status).toBe(400);
+            expect((await comment('https://rm.example/groups/twowaves/posts.xml', `${G}/posts.xml`)).body.message).toContain('this server');
         });
 
         it('rejects bad targets', async () => {
-            expect((await mention(ALICE, 'https://elsewhere.example/posts.xml')).status).toBe(400);
-            expect((await mention(ALICE, `${G}/posts.xml#AAAAAAAAAA`)).body.message).toBe('The target post does not exist');
-            expect((await mention(ALICE, `${G}/comments/AAAAAAAAAA/comments.json#AAAAAAAAAA-aaaaa`)).body.message).toBe('The target comment does not exist');
+            expect((await comment(ALICE, 'https://elsewhere.example/posts.xml')).status).toBe(400);
+            expect((await comment(ALICE, `${G}/posts.xml#AAAAAAAAAA`)).body.message).toBe('The target post does not exist');
+            expect((await comment(ALICE, `${G}/comments/AAAAAAAAAA/comments.json#AAAAAAAAAA-aaaaa`)).body.message).toBe('The target comment does not exist');
         });
 
         it('returns 404 for unknown groups', async () => {
-            expect((await request(app).post('/groups/nope/mention').type('form').send({ source: ALICE, target: `${G}/posts.xml` })).status).toBe(404);
+            expect((await request(app).post('/groups/nope/comment').type('form').send({ source: ALICE, target: `${G}/posts.xml` })).status).toBe(404);
             expect((await request(app).get('/groups/nope/posts.json')).status).toBe(404);
             expect((await request(app).get('/groups/constructor/posts.json')).status).toBe(404);
         });
 
-        it('rejects a source that is being processed or already published', async () => {
+        it('rejects a source that is being processed, and accepts a published one again', async () => {
             sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
-            expect((await mention(ALICE, `${G}/posts.xml`)).status).toBe(201);
-            expect((await mention(ALICE, `${G}/posts.xml`)).body.message).toBe('This source is already being processed');
+            const first = await comment(ALICE, `${G}/posts.xml`);
+            expect(first.status).toBe(201);
+            expect((await comment(ALICE, `${G}/posts.xml`)).body.message).toBe('This source is already being processed');
             await whenIdle();
-            expect((await mention(ALICE, `${G}/posts.xml`)).body.message).toBe('This source has already been submitted');
+            // Without allowEdit, a resubmission may still change notifyReplies; the status page reports the result.
+            const again = await comment(ALICE, `${G}/posts.xml`);
+            expect(again.status).toBe(201);
+            expect(again.body.guid).toBe(first.body.guid);
         });
 
         it('returns 404 for unknown status pages and 400 for invalid guids', async () => {
@@ -290,10 +273,10 @@ describe('rssmention API', () => {
 
         it('rejects source and target with line breaks, control or invisible characters', async () => {
             for (const c of ['\n', '\t', '\u0000', '\u202E', '\u200B']) {
-                const res = await mention(`${ALICE}${c}x`, `${G}/posts.xml`);
+                const res = await comment(`${ALICE}${c}x`, `${G}/posts.xml`);
                 expect(res.status).toBe(400);
                 expect(res.body.message).toBe('Parameter source contains invalid characters');
-                expect((await mention(ALICE, `${G}/posts${c}.xml`)).body.message).toBe('Parameter target contains invalid characters');
+                expect((await comment(ALICE, `${G}/posts${c}.xml`)).body.message).toBe('Parameter target contains invalid characters');
             }
         });
 
@@ -324,7 +307,7 @@ describe('rssmention API', () => {
             const post = await publishPost();
             // inReplyTo uses the .xml variant, the target the .json one: equivalent
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.xml#${post}`)]) };
-            const res = await mention(`${BOB}#c1`, `${G}/posts.json#${post}`);
+            const res = await comment(`${BOB}#c1`, `${G}/posts.json#${post}`);
             expect(res.status).toBe(201);
             const guid = res.body.guid;
             expect(guid).toMatch(new RegExp(`^${post}-[0-9a-z]{5}$`));
@@ -332,7 +315,7 @@ describe('rssmention API', () => {
             expect((await request(app).get(`/groups/twowaves/status/${guid}`)).body).toMatchObject({ status: 'success', pubUrl: `${G}/comments/${post}/comments.json#${guid}` });
 
             const comments = await feed(`/groups/twowaves/comments/${post}/comments.json`);
-            expect(comments._submissions.url).toBe(`${G}/mention`);
+            expect(comments._submissions.url).toBe(`${G}/comment`);
             expect(comments.title).toBe('Two Waves RSS Discussion: replies to "Hello group"');
             expect(comments.items).toEqual([{
                 id: guid,
@@ -343,14 +326,15 @@ describe('rssmention API', () => {
                     about: expect.any(String),
                     markdown: 'Comment c1',
                     accounts: { socialspec: '@bob.example' },
-                    inReplyTo: `${G}/posts.json#${post}`,
+                    // the post's RFC-13 address: its archive plus #guid
+                    inReplyTo: { value: `${G}/archive/posts.000000.json#${post}`, feedUrl: `${G}/archive/posts.000000.json`, feedTitle: 'Two Waves RSS Discussion' },
                     comments: { feedUrl: `${G}/comments/${post}/${guid}/comments.json`, count: 0 },
                 },
             }]);
             const posts = await feed('/groups/twowaves/posts.json');
             expect(posts.items[0]._source.comments).toMatchObject({ count: 1, total: 1 });
             // comments are not written to the group logs
-            expect(await readLog('groups/twowaves', 'submissions')).toHaveLength(1);
+            expect(await readLog('groups/twowaves', 'published')).toHaveLength(1);
         });
 
         it('publishes replies to comments', async () => {
@@ -361,13 +345,16 @@ describe('rssmention API', () => {
 
             const replies = await feed(`/groups/twowaves/comments/${post}/${c1}/comments.json`);
             expect(replies.items.map((i: any) => i.id)).toEqual([r1]);
-            expect(replies.items[0]._source.inReplyTo).toBe(`${G}/comments/${post}/comments.json#${c1}`);
+            // A comment without title gets no feedTitle.
+            expect(replies.items[0]._source.inReplyTo).toEqual({ value: `${G}/comments/${post}/comments.json#${c1}`, feedUrl: `${G}/comments/${post}/comments.json` });
             const comments = await feed(`/groups/twowaves/comments/${post}/comments.json`);
             expect(comments.items[0]._source.comments.count).toBe(1);
             expect((await feed('/groups/twowaves/posts.json')).items[0]._source.comments).toMatchObject({ count: 1, total: 2 });
 
             const xml = await request(app).get(`/groups/twowaves/comments/${post}/${c1}/comments.xml`);
-            expect(xml.text).toContain(`<source:inReplyTo>${G}/comments/${post}/comments.xml#${c1}</source:inReplyTo>`);
+            expect(xml.text).toContain(`<source:inReplyTo feedUrl="${G}/comments/${post}/comments.xml">${G}/comments/${post}/comments.xml#${c1}</source:inReplyTo>`);
+            const postXml = await request(app).get(`/groups/twowaves/comments/${post}/comments.xml`);
+            expect(postXml.text).toContain(`<source:inReplyTo feedUrl="${G}/archive/posts.000000.xml" feedTitle="Two Waves RSS Discussion">${G}/archive/posts.000000.xml#${post}</source:inReplyTo>`);
         });
 
         it('applies the comment rules', async () => {
@@ -379,43 +366,34 @@ describe('rssmention API', () => {
             expect(await readLog('groups/twowaves', 'failed')).toHaveLength(0);
         });
 
-        it('writes failed moderation of comments to the comments-failed file', async () => {
-            const post = await publishPost();
-            moderationAnswer = { ok: false, code: 'moderation-rejected', text: 'Rude.' };
-            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.json#${post}`)]) };
-            const { guid } = await submit(`${BOB}#c1`, `${G}/posts.json#${post}`);
-            expect((await readComments('groups/twowaves', post, 'failed'))[0]).toMatchObject({ id: guid, _rssmention: { failure: { code: 'moderation-rejected', text: 'Rude.' } } });
-            expect((await feed('/groups/twowaves/posts.json')).items[0]._source.comments.count).toBe(0);
-        });
-
         it('enforces maxDepth', async () => {
             setup({ submissionRules: { comments: { maxDepth: 2 } } });
             const post = await publishPost();
             const c1 = await publishComment('c1', `${G}/posts.json#${post}`);
             const r1 = await publishComment('r1', `${G}/comments/${post}/comments.json#${c1}`);
-            const res = await mention(`${BOB}#x`, `${G}/comments/${post}/${c1}/comments.json#${r1}`);
+            const res = await comment(`${BOB}#x`, `${G}/comments/${post}/${c1}/comments.json#${r1}`);
             expect(res.status).toBe(400);
             expect(res.body.message).toBe('Comments can be nested at most 2 levels deep');
         });
 
-        it('enforces the comment limits', async () => {
-            setup({ submissionRules: { posts: { commentLimit: 3 }, comments: { commentLimit: 1 } } });
+        it('limits the comments per post, on all levels', async () => {
+            setup({ submissionRules: { comments: { commentLimit: 3 } } });
             const post = await publishPost();
             const c1 = await publishComment('c1', `${G}/posts.json#${post}`);
             await publishComment('r1', `${G}/comments/${post}/comments.json#${c1}`);
-            expect((await mention(`${BOB}#r2`, `${G}/comments/${post}/comments.json#${c1}`)).body.message).toBe('The comment has reached its limit of 1 replies');
-            await publishComment('c2', `${G}/posts.json#${post}`);
-            expect((await mention(`${BOB}#c3`, `${G}/posts.json#${post}`)).body.message).toBe('The post has reached its limit of 3 comments');
+            await publishComment('r2', `${G}/comments/${post}/comments.json#${c1}`);
+            expect((await comment(`${BOB}#c2`, `${G}/posts.json#${post}`)).body.message).toBe('The post has reached its limit of 3 comments');
+            expect((await comment(`${BOB}#r3`, `${G}/comments/${post}/comments.json#${c1}`)).body.message).toBe('The post has reached its limit of 3 comments');
         });
 
         it('re-checks limits when publishing', async () => {
-            setup({ submissionRules: { comments: { commentLimit: 1 } } });
+            setup({ submissionRules: { comments: { commentLimit: 2 } } });
             const post = await publishPost();
             const c1 = await publishComment('c1', `${G}/posts.json#${post}`);
             const target = `${G}/comments/${post}/comments.json#${c1}`;
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('r1', target), bobComment('r2', target)]) };
-            const a = await mention(`${BOB}#r1`, target);
-            const b = await mention(`${BOB}#r2`, target);
+            const a = await comment(`${BOB}#r1`, target);
+            const b = await comment(`${BOB}#r2`, target);
             expect([a.status, b.status]).toEqual([201, 201]);
             await whenIdle();
             expect((await request(app).get(`/groups/twowaves/status/${b.body.guid}`)).body.code).toBe('comment-limit');
@@ -460,13 +438,15 @@ describe('rssmention API', () => {
             const post = await publishPost();
             await publishComment('c1', `${G}/posts.json#${post}`);
             const other = await publishPost({ guid: 'p2' });
-            expect((await mention(`${BOB}#c1`, `${G}/posts.json#${other}`)).body.message).toBe('An edited submission must keep its target');
+            expect((await comment(`${BOB}#c1`, `${G}/posts.json#${other}`)).body.message).toBe('An edited submission must keep its target');
         });
 
         it('rejects edits when only deletes are allowed', async () => {
             setup({ submissionRules: { general: { allowDelete: true } } });
             await publishPost();
+            sources[ALICE] = { status: 200, body: rssFeed([alicePost({ markdown: 'Edited' })]) };
             expect((await submit(ALICE, `${G}/posts.xml`)).status.code).toBe('edit-not-allowed');
+            expect((await feed('/groups/twowaves/posts.json')).items[0].content_html).toBe('<p>My <strong>first</strong> post</p>');
         });
 
         it('deletes a post when the source is gone and allowDelete is set', async () => {
@@ -508,17 +488,53 @@ describe('rssmention API', () => {
                 const archive = await appendToLog('groups/twowaves', 'published', item);
                 await writePostMeta('groups/twowaves', { guid: id, archive, allowComments: true, counts: {}, total: 0 });
             }
+            const A = `${G}/archive/posts`;
             const posts = await feed('/groups/twowaves/posts.json');
             expect(posts.items).toHaveLength(50);
-            expect(posts.next_url).toBe(`${G}/archive/posts-1.json`);
-            const archive = await feed('/groups/twowaves/archive/posts-1.json');
-            expect(archive.items).toHaveLength(50);
-            expect(archive._submissions).toBeDefined();
-            const xml = await request(app).get('/groups/twowaves/archive/posts-1.xml');
-            expect(xml.text).toContain('<fh:archive/>');
-            expect((await request(app).get('/groups/twowaves/archive/posts-9.json')).status).toBe(404);
+            expect(posts.items[0]._archive).toEqual({ index: 50 });
+            expect(posts.next_url).toBe(`${A}.000001.json`);
+            expect(posts._archive).toEqual({
+                about: 'https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md',
+                archive_url: `${A}.000001.json`, archive_template: `${A}.{number}.json`, archive_size: 50,
+            });
+
+            const newest = await feed('/groups/twowaves/archive/posts.000001.json');
+            expect(newest.items.map((i: any) => i._archive.index)).toEqual([50]);
+            expect(newest).toMatchObject({ feed_url: `${A}.000001.json`, next_url: `${A}.000000.json`, user_comment: expect.stringContaining('archive') });
+            expect(newest._archive).toEqual({ about: expect.any(String), updates_url: `${G}/posts.json`, number: 1, next_index: 51 });
+            expect(newest._submissions).toBeUndefined();
+
+            const oldest = await feed('/groups/twowaves/archive/posts.000000.json');
+            expect(oldest.items).toHaveLength(50);
+            expect(oldest.items.map((i: any) => i._archive.index)).toEqual(Array.from({ length: 50 }, (_, i) => 49 - i));
+            expect(oldest.next_url).toBeUndefined();
+            expect(oldest._archive).toEqual({ about: expect.any(String), updates_url: `${G}/posts.json`, number: 0 });
+
+            const rss = (await request(app).get('/groups/twowaves/posts.xml')).text;
+            expect(rss).toContain(`<atom:link rel="prev-archive" href="${A}.000001.xml"/>`);
+            const xml = (await request(app).get('/groups/twowaves/archive/posts.000001.xml')).text;
+            expect(xml).toContain('<fh:archive/>');
+            expect(xml).toContain(`<atom:link rel="current" href="${G}/posts.xml"/>`);
+            expect(xml).toContain(`<atom:link rel="prev-archive" href="${A}.000000.xml"/>`);
+            expect(xml).not.toContain('rm:submissions');
+
+            for (const path of ['posts.000009.json', 'posts.1.json', 'posts.0000001.json', 'posts-1.json'])
+                expect((await request(app).get(`/groups/twowaves/archive/${path}`)).status).toBe(404);
             // comments on archived posts are possible
-            expect((await mention(`${BOB}#c`, `${G}/archive/posts-1.json#P000000000`)).status).toBe(201);
+            expect((await comment(`${BOB}#c`, `${A}.000000.json#P000000000`)).status).toBe(201);
+        });
+
+        it('keeps indexes on edits, and never gives the index of a deleted post again', async () => {
+            const p0 = await publishPost({ guid: 'a' });
+            const p1 = await publishPost({ guid: 'b' });
+            const p2 = await publishPost({ guid: 'c' });
+            const auth = { Authorization: `Bearer ${ADMIN_TOKEN}` };
+            await request(app).put(`/groups/twowaves/admin/items/${p1}`).set(auth).send({ text: 'Edited' });
+            await request(app).delete(`/groups/twowaves/admin/items/${p2}`).set(auth);
+            const p3 = await publishPost({ guid: 'd' });
+            const posts = await feed('/groups/twowaves/posts.json');
+            expect(posts.items.map((i: any) => [i.id, i._archive.index])).toEqual([[p3, 3], [p1, 1], [p0, 0]]);
+            expect((await feed('/groups/twowaves/archive/posts.000000.json'))._archive.next_index).toBe(4);
         });
     });
 
@@ -533,9 +549,11 @@ describe('rssmention API', () => {
 
         it('lists the logs including internal data', async () => {
             const guid = await publishPost();
-            const res = await request(app).get('/groups/twowaves/admin/submissions').set(auth);
+            const res = await request(app).get('/groups/twowaves/admin/published').set(auth);
             expect(res.body).toMatchObject({ archives: [1], items: [{ id: guid, _rssmention: { kind: 'post', source: ALICE } }] });
             expect((await request(app).get('/groups/twowaves/admin/published?archive=1').set(auth)).body.items).toHaveLength(1);
+            // the moderation queue
+            expect((await request(app).get('/groups/twowaves/admin/submissions').set(auth)).body).toEqual({ items: [] });
             expect((await request(app).get('/groups/twowaves/admin/whatever').set(auth)).status).toBe(404);
         });
 
@@ -552,7 +570,7 @@ describe('rssmention API', () => {
             const put = (allowComments: any) => request(app).put(`/groups/twowaves/admin/posts/${post}/commenting`).set(auth).send({ allowComments });
             expect((await put(false)).body).toEqual({ guid: post, allowComments: false });
             expect((await feed('/groups/twowaves/posts.json')).items[0]._commenting.allowComments).toBe(false);
-            expect((await mention(`${BOB}#c1`, `${G}/posts.json#${post}`)).body.message).toBe('Comments are disabled for this post');
+            expect((await comment(`${BOB}#c1`, `${G}/posts.json#${post}`)).body.message).toBe('Comments are disabled for this post');
             expect((await put('no')).status).toBe(400);
             await put(true);
             await publishComment('c1', `${G}/posts.json#${post}`);
@@ -597,39 +615,13 @@ describe('rssmention API', () => {
             expect((await request(app).delete(`/groups/twowaves/admin/items/${post}`).set(auth)).body).toEqual({ guid: post, deleted: 2 });
             expect((await feed('/groups/twowaves/posts.json')).items).toEqual([]);
         });
-
-        it('approves submissions that failed moderation', async () => {
-            moderationAnswer = { ok: false, code: 'moderation-rejected', text: 'Hmm.' };
-            sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
-            const { guid } = await submit(ALICE, `${G}/posts.xml`);
-            const res = await request(app).post(`/groups/twowaves/admin/items/${guid}/approve`).set(auth);
-            expect(res.body).toMatchObject({ guid, status: 'success', pubUrl: `${G}/posts.json#${guid}` });
-            expect((await feed('/groups/twowaves/posts.json')).items[0]).toMatchObject({ id: guid, content_html: '<p>My <strong>first</strong> post</p>' });
-            expect((await request(app).get(`/groups/twowaves/status/${guid}`)).body.status).toBe('success');
-
-            // comments
-            const c = await (async () => {
-                sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.json#${guid}`)]) };
-                return (await submit(`${BOB}#c1`, `${G}/posts.json#${guid}`)).guid;
-            })();
-            expect((await request(app).post(`/groups/twowaves/admin/items/${c}/approve`).set(auth)).status).toBe(200);
-            expect((await feed(`/groups/twowaves/comments/${guid}/comments.json`)).items[0].id).toBe(c);
-        });
-
-        it('does not approve submissions that failed the rules', async () => {
-            sources[ALICE] = { status: 200, body: rssFeed([alicePost({ markdown: undefined, html: '<script>x</script>' })]) };
-            const { guid } = await submit(ALICE, `${G}/posts.xml`);
-            const res = await request(app).post(`/groups/twowaves/admin/items/${guid}/approve`).set(auth);
-            expect(res.status).toBe(400);
-            expect(res.body.message).toBe('Only submissions that failed moderation can be approved');
-        });
     });
 
     describe('groups without posts', () => {
         it('rejects new posts and does not announce post rules', async () => {
             setup({ submissionRules: { posts: false } });
             sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
-            expect((await mention(ALICE, `${G}/posts.xml`)).body.message).toBe('This group does not accept new posts');
+            expect((await comment(ALICE, `${G}/posts.xml`)).body.message).toBe('This group does not accept new posts');
             const posts = await feed('/groups/twowaves/posts.json');
             expect(posts._submissions.policies).toEqual({ comments: expect.any(Object) });
         });

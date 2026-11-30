@@ -1,13 +1,19 @@
 // File-based storage. All data of a space lives in $RSSMENTION_VAR/<space path>, i.e. groups/<group>
 // for groups and comments/<feed> for feedComments. Storage functions take the space path.
 //
-//   group-{submissions,failed,published}.json      the latest 50 items, newest first
-//   archive/group-{...}-<n>.json                    archives of 50 items each, n = 1, 2, ...
+//   group-{failed,published}.json                  the latest 50 items, newest first
+//   archive/group-{...}-<n>.json                    archives of 50 items each, n = 1, 2, ...; items never
+//                                                   move between them. group-published-<n>.json is
+//                                                   RFC-13 archive number n - 1 of the posts feed.
 //   comments/<post-guid>/post.json                  post metadata: archive number, comment counts, allowComments
 //   comments/<post-guid>/comments-published-<parent-guid>.json   direct replies to a post or comment
 //   comments/<post-guid>/comments-failed-<parent-guid>.json      failed replies (latest 50)
 //   comments/<post-guid>/mentions-{published,failed}.json         mentions of a post (feeds only; failed: latest 50)
 //   sources.json                                    source URL -> guid, to recognize re-sent webmentions
+//   queue.json                                      the moderation queue, newest first: posts, comments and
+//                                                   mentions that wait for a moderator, and (with
+//                                                   moderation.review) published ones to review
+//   moderation-tokens.json                          the tokens auto-moderation used today
 //
 // Files are written atomically (temp file + rename). Writers serialize per space with withGroupLock.
 import { promises as fs } from 'fs';
@@ -19,7 +25,13 @@ export const FEED_FILE_SIZE = 50;
 export const JSON_FEED_VERSION = 'https://jsonfeed.org/version/1.1';
 export const SOURCE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md';
 
-export type LogKind = 'submissions' | 'failed' | 'published';
+export type LogKind = 'failed' | 'published';
+
+// An RFC-11 mention sent for a published item: the notified domain and the target.
+export interface SentMention {
+    host: string;
+    target: string;
+}
 
 export interface ItemInternal {
     kind: 'post' | 'comment' | 'mention';
@@ -29,9 +41,21 @@ export interface ItemInternal {
     failure?: { code: string, text: string };
     edit?: boolean;
     replacedByAdmin?: boolean;
-    approved?: boolean;
+    // the moderator (domain) or "admin" who approved or rejected the item in the moderation queue
+    approvedBy?: string;
+    rejectedBy?: string;
+    // queue entries only: the address of the item, published without a moderator, that moderators review
+    reviewUrl?: string;
+    // the rating of auto-moderation, if it was asked
+    moderation?: { risk: number, categories: string[], reason: string };
     // allowComments requested by the submitter (rm:commenting / _commenting on the source item)
     allowComments?: boolean;
+    // RFC-4 notifyReplies: false from the source item; republished, and no reply mentions are sent for it
+    notifyReplies?: false;
+    // RFC-11 mentions sent for the published item: each account is notified once per item
+    mentioned?: SentMention[];
+    // RFC-13 index of a published post: 0 for the first post of a group, never changed or used again
+    index?: number;
 }
 
 // A JSON Feed item plus rssmention's internal data in _rssmention (removed before serving).
@@ -51,6 +75,8 @@ export interface FeedFile {
     version: string;
     title?: string;
     items: StoredItem[];
+    // RFC-13 next_index: in the newest archive of the published posts, the index of the next post
+    nextIndex?: number;
 }
 
 export interface PostMeta {
@@ -112,8 +138,8 @@ async function readItems(file: string): Promise<StoredItem[]> {
     return (await readJson<FeedFile>(file))?.items ?? [];
 }
 
-async function writeItems(file: string, items: StoredItem[], title?: string): Promise<void> {
-    await writeJson(file, { version: JSON_FEED_VERSION, title, items } satisfies FeedFile);
+async function writeItems(file: string, items: StoredItem[], title?: string, nextIndex?: number): Promise<void> {
+    await writeJson(file, { version: JSON_FEED_VERSION, title, items, ...(nextIndex !== undefined ? { nextIndex } : {}) } satisfies FeedFile);
 }
 
 // ---- locking ----
@@ -145,23 +171,33 @@ export async function listArchives(space: string, kind: LogKind): Promise<number
 }
 
 /**
- * Adds an item to group-<kind>.json (dropping the oldest beyond 50) and to the newest archive file
- * (starting a new one when it has 50 items). Returns the archive number.
+ * Adds an item to the newest archive file (starting a new one when it has 50 items) and then, as RFC-13
+ * requires, to group-<kind>.json (dropping the oldest beyond 50). Published posts get the next RFC-13
+ * index. Returns the archive number.
  */
 export async function appendToLog(space: string, kind: LogKind, item: StoredItem): Promise<number> {
     const title = `${kind} of ${space}`;
-    const current = await readItems(logPath(space, kind));
-    await writeItems(logPath(space, kind), [item, ...current].slice(0, FEED_FILE_SIZE), title);
-
     const archives = await listArchives(space, kind);
     let n = archives.length ? archives[archives.length - 1] : 1;
+    let index: number | undefined;
+    if (kind == 'published') {
+        // The newest archive has the counter; there is none before the first post.
+        index = (await readJson<FeedFile>(archivePath(space, kind, n)))?.nextIndex ?? 0;
+        item = { ...item, _rssmention: { ...item._rssmention, index } };
+    }
     let archived = await readItems(archivePath(space, kind, n));
     if (archived.length >= FEED_FILE_SIZE) {
         n++;
         archived = [];
     }
-    await writeItems(archivePath(space, kind, n), [item, ...archived], `${title}, archive ${n}`);
+    await writeItems(archivePath(space, kind, n), [item, ...archived], `${title}, archive ${n}`, index === undefined ? undefined : index + 1);
+    const current = await readItems(logPath(space, kind));
+    await writeItems(logPath(space, kind), [item, ...current].slice(0, FEED_FILE_SIZE), title);
     return n;
+}
+
+export async function readArchiveFile(space: string, kind: LogKind, n: number): Promise<FeedFile> {
+    return await readJson<FeedFile>(archivePath(space, kind, n)) ?? { version: JSON_FEED_VERSION, items: [] };
 }
 
 export async function readLog(space: string, kind: LogKind, archive?: number): Promise<StoredItem[]> {
@@ -169,15 +205,15 @@ export async function readLog(space: string, kind: LogKind, archive?: number): P
 }
 
 /**
- * Applies `update` to the item with the given guid in group-<kind>.json and in the archives (only
- * archive `archiveHint` if given, all otherwise). `update` returns the new item, or null to remove it.
+ * Applies `update` to the item with the given guid in the archives (only archive `archiveHint` if
+ * given, all otherwise) and in group-<kind>.json. `update` returns the new item, or null to remove it.
  * Returns the item as it was before the update, if found.
  */
 export async function updateInLog(space: string, kind: LogKind, guid: string, update: (item: StoredItem) => StoredItem | null,
                                   archiveHint?: number): Promise<StoredItem | undefined> {
-    const files = [logPath(space, kind)];
+    // RFC-13: the archive first, then the feed file
     const archives = archiveHint !== undefined ? [archiveHint] : (await listArchives(space, kind)).reverse();
-    files.push(...archives.map(n => archivePath(space, kind, n)));
+    const files = [...archives.map(n => archivePath(space, kind, n)), logPath(space, kind)];
     let found: StoredItem | undefined;
     for (const file of files) {
         const data = await readJson<FeedFile>(file);
@@ -228,11 +264,12 @@ export async function updatePublishedPost(space: string, postGuid: string, updat
     return meta && updateInLog(space, 'published', postGuid, update, meta.archive);
 }
 
-// Removes a post with all its comments and mentions.
+// Removes a post with all its comments and mentions, also those waiting in the moderation queue.
 export async function deletePost(space: string, postGuid: string): Promise<void> {
     await updatePublishedPost(space, postGuid, () => null);
     await fs.rm(postDir(space, postGuid), { recursive: true, force: true });
     await removeSources(space, postGuid);
+    await removeFromQueue(space, i => isSelfOrDescendant(i.id, postGuid));
 }
 
 // ---- comments ----
@@ -299,6 +336,7 @@ export async function deleteCommentTree(space: string, guid: string): Promise<nu
     meta.total = Math.max(0, meta.total - removed);
     await writePostMeta(space, meta);
     await removeSources(space, guid);
+    await removeFromQueue(space, i => isSelfOrDescendant(i.id, guid));
     return removed;
 }
 
@@ -349,6 +387,7 @@ export async function deleteMention(space: string, guid: string): Promise<boolea
     const items = await readItems(file);
     if (!items.some(i => i.id == guid)) return false;
     await writeItems(file, items.filter(i => i.id != guid), 'Mentions');
+    await removeFromQueue(space, i => i.id == guid);
     const meta = await readPostMeta(space, postGuid);
     if (meta) {
         meta.mentions = Math.max(0, (meta.mentions ?? 1) - 1);
@@ -381,4 +420,106 @@ async function removeSources(space: string, guid: string): Promise<void> {
     const kept = Object.fromEntries(Object.entries(sources).filter(([, g]) => !isSelfOrDescendant(g, guid)));
     if (Object.keys(kept).length != Object.keys(sources).length)
         await writeJson(sourcesPath(space), kept);
+}
+
+// ---- moderation queue, newest first ----
+
+// Entries of a space's queue, at most; submissions that wait for a moderator, at most per source host.
+export const MAX_QUEUE_ITEMS = 500;
+export const MAX_QUEUE_ITEMS_PER_HOST = 20;
+
+// Whether a queue entry is a published item to review, rather than a submission that waits.
+export const isReview = (item: StoredItem) => item._rssmention.reviewUrl !== undefined;
+
+function queuePath(space: string): string {
+    return path.join(spaceDir(space), 'queue.json');
+}
+
+export async function readQueue(space: string): Promise<StoredItem[]> {
+    return readItems(queuePath(space));
+}
+
+export async function findInQueue(space: string, guid: string): Promise<StoredItem | undefined> {
+    return (await readQueue(space)).find(i => i.id == guid);
+}
+
+// The submission with the given guid that waits for a moderator, if any.
+export async function findPending(space: string, guid: string): Promise<StoredItem | undefined> {
+    return (await readQueue(space)).find(i => i.id == guid && !isReview(i));
+}
+
+// The waiting submission with the given source, if any.
+export async function findQueuedSource(space: string, key: string): Promise<StoredItem | undefined> {
+    return (await readQueue(space)).find(i => !isReview(i) && sameSource(i._rssmention.source, key));
+}
+
+function sameSource(source: string, key: string): boolean {
+    try {
+        return new URL(source).href == key;
+    } catch {
+        return false;
+    }
+}
+
+const sourceHost = (item: StoredItem) => {
+    try {
+        return new URL(item._rssmention.source).hostname;
+    } catch {
+        return '';
+    }
+};
+
+// Drops the oldest review entries until there is room for one more entry. Returns false if there is none.
+function makeRoom(items: StoredItem[]): boolean {
+    for (let i = items.length - 1; i >= 0 && items.length >= MAX_QUEUE_ITEMS; i--)
+        if (isReview(items[i])) items.splice(i, 1);
+    return items.length < MAX_QUEUE_ITEMS;
+}
+
+/**
+ * Puts a submission that waits for a moderator into the queue, replacing an entry with the same guid, and
+ * the oldest review entries if needed. Returns false if the queue is full of waiting submissions, in all
+ * or from the item's source host. Must be called inside withGroupLock.
+ */
+export async function putInQueue(space: string, item: StoredItem): Promise<boolean> {
+    const items = (await readQueue(space)).filter(i => i.id != item.id);
+    const host = sourceHost(item);
+    if (items.filter(i => !isReview(i) && sourceHost(i) == host).length >= MAX_QUEUE_ITEMS_PER_HOST || !makeRoom(items)) return false;
+    await writeItems(queuePath(space), [item, ...items], 'Moderation queue');
+    return true;
+}
+
+/**
+ * Puts a review entry for the published item into the queue, replacing an entry with the same guid, and
+ * the oldest review entries if needed. Returns false if the queue is full of waiting submissions. Must be
+ * called inside withGroupLock.
+ */
+export async function putReviewInQueue(space: string, item: StoredItem, reviewUrl: string): Promise<boolean> {
+    const items = (await readQueue(space)).filter(i => i.id != item.id);
+    if (!makeRoom(items)) return false;
+    await writeItems(queuePath(space), [{ ...item, _rssmention: { ...item._rssmention, reviewUrl } }, ...items], 'Moderation queue');
+    return true;
+}
+
+// Removes the queued items that match. Returns them.
+export async function removeFromQueue(space: string, match: (item: StoredItem) => boolean): Promise<StoredItem[]> {
+    const items = await readQueue(space);
+    const removed = items.filter(match);
+    if (removed.length) await writeItems(queuePath(space), items.filter(i => !match(i)), 'Moderation queue');
+    return removed;
+}
+
+// ---- tokens used by auto-moderation ----
+
+function tokensPath(space: string): string {
+    return path.join(spaceDir(space), 'moderation-tokens.json');
+}
+
+export async function tokensUsed(space: string, day: string): Promise<number> {
+    const usage = await readJson<{ day: string, tokens: number }>(tokensPath(space));
+    return usage?.day == day ? usage.tokens : 0;
+}
+
+export async function addTokensUsed(space: string, day: string, tokens: number): Promise<void> {
+    await writeJson(tokensPath(space), { day, tokens: await tokensUsed(space, day) + tokens });
 }
