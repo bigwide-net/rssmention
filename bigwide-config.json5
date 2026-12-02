@@ -1,0 +1,95 @@
+// Copy to rssmention.json5 (or point RSSMENTION_CONFIG at it).
+{
+    port: 3040,                                   // RSSMENTION_PORT overrides
+    baseUrl: "https://discuss.twowavesandadot.blog", // public URL of this service; RSSMENTION_BASE_URL overrides
+    // varDir: "./var",                           // RSSMENTION_VAR overrides
+    // sendMentions: true,                        // send RFC-11 mentions for republished posts and comments
+    moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (RFC-10 identities: domains)
+
+    groups: {
+        // "default" is not a group, but the template for all others: each group is merged on top of it
+        // (objects key by key; arrays and other values are replaced). Everything below works in both places.
+        default: {
+            tos: "https://twowavesandadot.blog/discussion/tos.html", // will be given to clients
+            adminToken: "change-me-to-a-loooong-random-token",
+            moderation: { // all optional
+                mode: "ai", // auto (default): publish at once | manual: a moderator approves everything | ai: see below
+                // ai: a language model rates how likely a submission is unacceptable (0..1). Below autoApproveBelow,
+                // it is published at once; everything else waits in the moderation queue. Needs OPENROUTER_API_KEY.
+                model: "openai/gpt-5-nano", // OpenRouter model id (default)
+                autoApproveBelow: 0.1, // default 0.1
+                dailyTokens: 500, // thousands of tokens per day (UTC) for each group; then submissions wait (default 500)
+                review: true, // auto, ai: what is published without a moderator also appears in the queue (default false)
+            },
+            submissionRules: {
+                general: { // common config for posts and comments. All optional.
+                    minLength: 10, // min. chars of visible text (default 10)
+                    maxLength: 4000, // chars of the Markdown version if submitted, otherwise HTML length
+                    urlAutoLinking: true,
+                    allowStyle: true,
+                    allowLinks: true,
+                    allowCode: true,
+                    allowQuote: true,
+                    allowImages: false,
+                    allowTables: false,
+                    allowLists: false,
+                    allowHeadlines: false,
+                    requireSocialSpec: false, // the socialspec account must have the host name of the source feed
+                    title: 'allowed', // allowed | required | none
+                    allowEdit: false, // re-sending a webmention updates the item
+                    allowDelete: false, // re-sending after the item/feed is gone (404/410) deletes it
+                },
+                posts: { // special rules for posts, overrides general. posts: false accepts no new posts
+                    title: 'required',
+                    maxLength: 8000,
+                    allowHeadlines: true,
+                    allowLists: true,
+                    allowImages: true,
+                },
+                comments: { // special rules for comments, overrides general
+                    title: 'none',
+                    commentLimit: 1000, // max comments per post, all levels (default 1000)
+                    maxDepth: 5, // max nesting level
+                    allowEdit: true, // re-sending a webmention updates the item
+                    allowDelete: true, // re-sending after the item/feed is gone (404/
+                },
+            },
+        },
+        twowaves: { // this is the group id in URLs
+            name: "Two Waves RSS Discussion", // feed name
+            topic: "Discussions about RSS, podcasts, open social networks and similar technology",
+            socialSpec: "twowavesandadot.blog", // for source:account @service='socialspec' in RSS
+            moderation: {
+                criteria: "Posts must be about RSS, feeds, podcasts or open social networks.", // added to the general rules
+            },
+            moderators: ["timjansen.id", "tjansen.de"], // may read /groups/twowaves/queue.json and approve or reject
+        },
+        sandbox: {
+            name: "Two Waves Sandbox", // feed name
+            topic: "For testing your client",
+            socialSpec: "twowavesandadot.blog", // for source:account @service='socialspec' in RSS
+            moderation: {
+                criteria: "Anything goes, but stay legal and respectful.",
+            },
+            moderators: ["timjansen.id", "tjansen.de"], // may read /groups/twowaves/queue.json and approve or reject
+        },
+        announcements: {
+            name: "Two Waves Announcements",
+            topic: "News about this site",
+            socialSpec: "twowavesandadot.blog",
+            moderation: { mode: "auto", review: false }, // a quiet group: comments are published at once, nobody reviews them
+            submissionRules: { posts: false }, // posts are created by the admin only
+        },
+    },
+
+    forum: { // optional: the groups as boards of one forum, described in /.well-known/host-meta.json. baseUrl must have no path
+        name: "Two Waves Forum",
+        description: "Discussions about RSS, podcasts, PUPS and open social networks", // optional
+        // avatar: "forum/avatar.png", // optional, relative to this file: served at /icon.png. Square, >= 400x400 pixels
+        // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
+        groups: ["announcements", "twowaves", "sandbox"], // the boards in their order (default: all groups, in config order)
+    },
+
+    feedComments: {
+    },
+}
