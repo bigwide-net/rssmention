@@ -132,7 +132,7 @@ describe('rssmention API', () => {
             const guid = await publishPost();
             const res = await request(app).get('/groups/twowaves/posts.xml');
             expect(res.headers['content-type']).toContain('application/rss+xml');
-            expect(res.headers.link).toBe(`<${G}/comment>; rel="webmention"`);
+            expect(res.headers.link).toBe(`<${G}/comment>; rel="webmention", <https://rm.example/websub>; rel="hub", <${G}/posts.xml>; rel="self"`);
             const doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false }).parse(res.text);
             const channel = doc.rss.channel;
             expect(channel['rm:submissions']['rm:url']).toBe(`${G}/comment`);

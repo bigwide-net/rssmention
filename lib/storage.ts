@@ -117,7 +117,7 @@ function commentsPath(space: string, parentGuid: string, kind: 'published' | 'fa
 
 // ---- low-level file helpers ----
 
-async function readJson<T>(file: string): Promise<T | undefined> {
+export async function readJson<T>(file: string): Promise<T | undefined> {
     try {
         return JSON.parse(await fs.readFile(file, 'utf8'));
     } catch (err: any) {
@@ -127,7 +127,7 @@ async function readJson<T>(file: string): Promise<T | undefined> {
 }
 
 let tmpCounter = 0;
-async function writeJson(file: string, data: any): Promise<void> {
+export async function writeJson(file: string, data: any): Promise<void> {
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(data, null, 1));
@@ -141,6 +141,17 @@ async function readItems(file: string): Promise<StoredItem[]> {
 async function writeItems(file: string, items: StoredItem[], title?: string, nextIndex?: number): Promise<void> {
     await writeJson(file, { version: JSON_FEED_VERSION, title, items, ...(nextIndex !== undefined ? { nextIndex } : {}) } satisfies FeedFile);
 }
+
+// ---- change listeners ----
+
+// Called after something that a group's posts feed shows has been written (the feed may be unchanged).
+const postsFeedListeners: ((space: string) => void)[] = [];
+
+export function onPostsFeedChange(listener: (space: string) => void) {
+    postsFeedListeners.push(listener);
+}
+
+const postsFeedChanged = (space: string) => postsFeedListeners.forEach(l => l(space));
 
 // ---- locking ----
 
@@ -193,6 +204,7 @@ export async function appendToLog(space: string, kind: LogKind, item: StoredItem
     await writeItems(archivePath(space, kind, n), [item, ...archived], `${title}, archive ${n}`, index === undefined ? undefined : index + 1);
     const current = await readItems(logPath(space, kind));
     await writeItems(logPath(space, kind), [item, ...current].slice(0, FEED_FILE_SIZE), title);
+    if (kind == 'published') postsFeedChanged(space);
     return n;
 }
 
@@ -225,6 +237,7 @@ export async function updateInLog(space: string, kind: LogKind, guid: string, up
         else data.items.splice(index, 1);
         await writeJson(file, data);
     }
+    if (found && kind == 'published') postsFeedChanged(space);
     return found;
 }
 
@@ -248,6 +261,7 @@ export async function readPostMeta(space: string, postGuid: string): Promise<Pos
 
 export async function writePostMeta(space: string, meta: PostMeta): Promise<void> {
     await writeJson(path.join(postDir(space, meta.guid), 'post.json'), meta);
+    postsFeedChanged(space);
 }
 
 export async function postExists(space: string, postGuid: string): Promise<boolean> {

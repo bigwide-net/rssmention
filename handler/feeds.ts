@@ -8,17 +8,21 @@ import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, chec
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, StoredItem } from '../lib/storage';
 import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, parentRef, postsFeedUrl } from '../lib/urls';
+import { hubLinks, hubUrl } from '../lib/websub';
 import { getSpace } from './mention';
 
-const CONTENT_TYPES: Record<FeedFormat, string> = {
+export const CONTENT_TYPES: Record<FeedFormat, string> = {
     json: 'application/feed+json; charset=utf-8',
     xml: 'application/rss+xml; charset=utf-8',
 };
 
+export const renderFeed = (format: FeedFormat, feed: FeedView) => format == 'json' ? renderJson(getConfig(), feed) : renderRss(getConfig(), feed);
+
 function respond(event: IncomingHttpRequest, format: FeedFormat, feed: FeedView): RawResponse {
     const config = getConfig();
-    event.responseHeaders = { ...event.responseHeaders, Link: `<${commentUrl(config, feed.space)}>; rel="webmention"` };
-    return new RawResponse(format == 'json' ? renderJson(config, feed) : renderRss(config, feed), CONTENT_TYPES[format]);
+    const links = [`<${commentUrl(config, feed.space)}>; rel="webmention"`, ...(feed.hub ? [hubLinks(feed.hub, feed.url(format))] : [])];
+    event.responseHeaders = { ...event.responseHeaders, Link: links.join(', ') };
+    return new RawResponse(renderFeed(format, feed), CONTENT_TYPES[format]);
 }
 
 function getGroup(event: IncomingHttpRequest): SpaceConfig {
@@ -41,25 +45,28 @@ async function postViews(group: SpaceConfig, items: StoredItem[]): Promise<ItemV
     return views;
 }
 
-export function postsFeedHandler(format: FeedFormat) {
-    return async (_log: LogContext, event: IncomingHttpRequest) => {
-        const config = getConfig();
-        const group = getGroup(event);
-        const archives = await listArchives(group.path, 'published');
-        const newest = archives[archives.length - 1];
-        return respond(event, format, {
-            space: group,
-            title: group.name,
-            description: group.topic,
-            url: f => postsFeedUrl(config, group, f),
-            archives: newest === undefined ? undefined : {
-                newest: f => archiveFeedUrl(config, group, archiveNumber(newest), f),
-                template: f => archiveTemplate(config, group, f),
-                size: FEED_FILE_SIZE,
-            },
-            items: await postViews(group, await readLog(group.path, 'published')),
-        });
+// A group's posts feed, a WebSub topic while the hub is on.
+export async function postsFeedView(group: SpaceConfig): Promise<FeedView> {
+    const config = getConfig();
+    const archives = await listArchives(group.path, 'published');
+    const newest = archives[archives.length - 1];
+    return {
+        space: group,
+        title: group.name,
+        description: group.topic,
+        url: f => postsFeedUrl(config, group, f),
+        ...(config.websub.enabled ? { hub: hubUrl(config) } : {}),
+        archives: newest === undefined ? undefined : {
+            newest: f => archiveFeedUrl(config, group, archiveNumber(newest), f),
+            template: f => archiveTemplate(config, group, f),
+            size: FEED_FILE_SIZE,
+        },
+        items: await postViews(group, await readLog(group.path, 'published')),
     };
+}
+
+export function postsFeedHandler(format: FeedFormat) {
+    return async (_log: LogContext, event: IncomingHttpRequest) => respond(event, format, await postsFeedView(getGroup(event)));
 }
 
 // GET /groups/:group/archive/posts.<number>.(json|xml): an RFC-13 archive of the posts feed.

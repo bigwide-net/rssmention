@@ -14,6 +14,7 @@ import {
     approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
 } from './handler/admin';
 import { forumHomepageHandler, forumIconHandler, hostMetaHandler } from './handler/forum';
+import { hubGetHandler, hubHandler } from './handler/websub';
 import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
 function convertHeaders(headers: QueryString.ParsedQs | Record<string, any>): Record<string, string> {
@@ -39,6 +40,7 @@ export function wrapHandlerExpress(f: (log: LogContext, event: IncomingHttpReque
             headers: convertHeaders(req.headers),
             pathParameters: req.params as Record<string, string>,
             sourceIp: getClientIp(req),
+            protocol: req.protocol,
             responseHeaders: {},
         };
         try {
@@ -93,6 +95,10 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/.well-known/host-meta.json', wrapHandlerExpress(hostMetaHandler));
     app.get('/index.md', wrapHandlerExpress(forumHomepageHandler));
     app.get('/icon.:ext', wrapHandlerExpress(forumIconHandler));
+
+    // The WebSub hub of the posts feeds
+    app.post('/websub', wrapHandlerExpress(hubHandler));
+    app.get('/websub', wrapHandlerExpress(hubGetHandler));
 
     app.get('/groups/:group/posts.json', wrapHandlerExpress(postsFeedHandler('json')));
     app.get('/groups/:group/posts.xml', wrapHandlerExpress(postsFeedHandler('xml')));

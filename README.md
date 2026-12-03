@@ -13,6 +13,7 @@ in JSON Feed and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) in RSS. Mode
 moderation queue feed, with the buttons of
 [RFC-9: Feed Actions](https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md), and prove who
 they are with [RFC-10: Identity Tokens](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md).
+Its [WebSub](https://www.w3.org/TR/websub/) hub tells subscribed readers of new posts and comments at once.
 
 ## Running
 
@@ -39,7 +40,7 @@ npm test
 
 `bin/rssmention-control.sh install` builds rssmention, checks the config and installs it as a systemd
 service on a server over SSH. Copy `deploy.example.json5` to `deploy.json5` and fill in the
-host, directories, config file and secret files. The forum's avatar and home page are uploaded with the
+host, directories, config file and secret files. The forums' avatars and home pages are uploaded with the
 config; they must be below its directory. `restart`, `status` and `logs` control the running
 service.
 
@@ -103,21 +104,27 @@ rssmention republishes comments in full (`republish: "full"`) and mentions as a 
 in the mentions policy). RFC-4 also defines `summary` (an abstract with a link) and `no` (submissions go
 to the owner only), but rssmention doesn't implement them.
 
-## Forum
+## Forums
 
-With `forum` in the config, rssmention presents its groups as the boards of one forum, on its own domain:
+With `forums` in the config, rssmention presents groups as the boards of forums, each on a host of its own:
 
 ```json5
-forum: {
-    name: "Two Waves Forum",
-    description: "Discussions about RSS, podcasts and open social networks", // optional
-    avatar: "forum/avatar.png",   // optional: a square image, at least 400 × 400 pixels
-    homepage: "forum/index.md",   // optional: Markdown
-    groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
-},
+forums: [
+    {
+        host: "forum.twowavesandadot.blog", // the host name it is served on
+        name: "Two Waves Forum",
+        description: "Discussions about RSS, podcasts and open social networks", // optional
+        avatar: "forum/avatar.png",   // optional: a square image, at least 400 × 400 pixels
+        homepage: "forum/index.md",   // optional: Markdown
+        groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
+    },
+],
 ```
 
-The files are relative to the config file, and are read at startup. rssmention then serves:
+Each forum's host must reach this service, e.g. as another hostname of the same reverse proxy or Cloudflare
+tunnel. A request's host picks the forum. `host: "*"` answers all hosts no other forum has, e.g.
+`localhost` when testing. A group may be on several forums. The files are relative to the config file, and
+are read at startup. On each forum's host, rssmention serves:
 
 - `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
   in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#site-properties)
@@ -130,21 +137,27 @@ The files are relative to the config file, and are read at startup. rssmention t
 - `/index.md`: the home page, if configured.
 - `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
 
-`host-meta.json` must be at the root of the domain, so `baseUrl` must not have a path. rssmention has no
-web interface yet: a client that reads `host-meta.json`, such as webpup, shows the forum.
+The feeds stay at `baseUrl`; only these files are on the forum's host. rssmention has no web interface yet:
+a client that reads `host-meta.json`, such as webpup, shows the forum.
+
+**The request's host.** Behind Cloudflare (requests with a `CF-Ray` header), rssmention uses the `Host`
+header, which Cloudflare passes on from the visitor, and the scheme of `CF-Visitor`. It ignores
+`X-Forwarded-Host` there: a visitor could send one, and Cloudflare would then cache one forum's files under
+another's address. So don't let Cloudflare override the `Host` header (an Origin Rule). Behind other reverse
+proxies, `X-Forwarded-Host` and `X-Forwarded-Proto` count, else `Host` and the connection's scheme.
 
 ```json
 {
   "properties": {
     "https://bigwide.net/ns/title": "Two Waves Forum",
     "https://bigwide.net/ns/summary": "Discussions about RSS, podcasts and open social networks",
-    "https://bigwide.net/ns/avatar": "https://rssmention.twowavesandadot.blog/icon.png"
+    "https://bigwide.net/ns/avatar": "https://forum.twowavesandadot.blog/icon.png"
   },
   "links": [
     { "rel": "https://bigwide.net/ns/feed", "type": "application/feed+json",
       "href": "https://rssmention.twowavesandadot.blog/groups/twowaves/posts.json", "titles": { "default": "Two Waves RSS Discussion" } },
     …
-    { "rel": "https://bigwide.net/ns/webpup-pages", "type": "text/markdown", "href": "https://rssmention.twowavesandadot.blog/index.md",
+    { "rel": "https://bigwide.net/ns/webpup-pages", "type": "text/markdown", "href": "https://forum.twowavesandadot.blog/index.md",
       "properties": { "https://bigwide.net/ns/webpup-homepage": "true" } }
   ]
 }
@@ -233,6 +246,35 @@ endpoint that their domain names in `https://<host>/.well-known/host-meta.json` 
   results are cached for an hour (as long as `host-meta.json`'s `max-age`, at most a day).
 - `sendMentions: false` in the config turns this off.
 
+## WebSub
+
+rssmention is a [WebSub](https://www.w3.org/TR/websub/) hub for the groups' posts feeds, like PUPS' hub, so
+readers learn of new posts and comments at once instead of polling. Its endpoint is `<baseUrl>/websub`.
+
+- **Topics** are the posts feeds, `/groups/<group>/posts.json` and `posts.xml`: not the archives, not the
+  comment feeds. A new comment changes its post's comment count, and so the posts feed. Posts feeds name
+  the hub in `hubs` (JSON Feed), `<atom:link rel="hub">` (RSS) and the header
+  `Link: <hub>; rel="hub", <feed>; rel="self"`.
+- **Subscribing**: a form-encoded `POST /websub` with `hub.mode` (`subscribe` or `unsubscribe`),
+  `hub.topic`, `hub.callback`, and optionally `hub.lease_seconds` and `hub.secret`. The hub answers `202`
+  and then verifies the intent at the callback, which must echo `hub.challenge`. Leases are from one hour
+  to 10 days, 10 days by default. Callbacks must be http(s) URLs of another host, reached only at public
+  addresses.
+- **Distribution**: after a change, each subscriber gets the feed in a `POST`, with the `Link` header and,
+  if it gave a secret, `X-Hub-Signature: sha256=<HMAC of the body>`. Changes are collected for two
+  seconds, and a feed that is the same as at its last notification is not sent again. A subscriber that
+  answers `410` is removed; other failures are not retried.
+- **Limits**: at most `maxSubscribers` (1000) subscriptions over all feeds, and 5 per callback host and
+  feed. Callbacks on `trustedDomains` and their subdomains are accepted beyond the total, so that the
+  big cloud feed readers always get a slot, by default downread.com, feedly.com, inoreader.com,
+  feedbin.com, newsblur.com, theoldreader.com and bazqux.com. A callback's domain can't be faked: the hub
+  calls the callback, and it must echo a random challenge. A refused request gets `403` with
+  `error: "subscriber_limit"` or `"too_many_subscriptions"`.
+
+```json5
+websub: { maxSubscribers: 1000, trustedDomains: ["feedly.com", "inoreader.com"] }, // or false: no hub
+```
+
 ## Endpoints
 
 `.json` serves JSON Feed and `.xml` serves RSS 2.0. Both have the same content.
@@ -268,8 +310,10 @@ Both:
 `GET /queue.json`, directly below `baseUrl`, is the [combined queue](#moderation) of all groups and feeds
 that the reader moderates.
 
-With a [forum](#forum), `GET /.well-known/host-meta.json`, `GET /index.md` and `GET /icon.<ext>` describe
-it.
+`POST /websub`, directly below `baseUrl`, is the [WebSub hub](#websub) of the posts feeds.
+
+On a [forum](#forums)'s host, `GET /.well-known/host-meta.json`, `GET /index.md` and `GET /icon.<ext>` describe
+the forum.
 
 Admin endpoints need the header `Authorization: Bearer <adminToken>`:
 
@@ -685,6 +729,7 @@ $RSSMENTION_VAR/groups/<group>/  or  $RSSMENTION_VAR/comments/<feed>/
   comments/<post>/comments-failed-<parent>.json                       latest 50 failed replies
   comments/<post>/mentions-published.json, mentions-failed.json       feeds: mentions of <post>
   sources.json                                                        source URL → guid (edits/deletes)
+$RSSMENTION_VAR/websub.json                                           WebSub subscriptions
 ```
 
 Post guids are 10 base62 characters. For posts of `feedComments`, the post guid is derived from the

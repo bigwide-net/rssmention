@@ -9,8 +9,11 @@ import { ConfigError, loadConfig, parseConfig, setConfig } from '../lib/config';
 
 const group = (name: string) => ({ name, topic: 't', adminToken: 'abcdefghijklmn' });
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const FEED = 'https://bigwide.net/ns/feed';
+const feedLink = (id: string, name: string) =>
+    ({ rel: FEED, type: 'application/feed+json', href: `https://rm.example/groups/${id}/posts.json`, titles: { default: name } });
 
-describe('forum', () => {
+describe('forums', () => {
     let dir: string;
 
     beforeEach(() => {
@@ -21,99 +24,133 @@ describe('forum', () => {
 
     afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-    const config = (forum: any, top: any = {}) => JSON.stringify({
-        baseUrl: 'https://forum.example/',
+    const config = (forums: any, top: any = {}) => JSON.stringify({
+        baseUrl: 'https://rm.example/',
         groups: { a: group('Group A'), b: group('Group B'), c: group('Group C') },
-        forum,
+        forums,
         ...top,
     });
-    const parse = (forum: any, top: any = {}) => parseConfig(config(forum, top), {}, dir);
+    const parse = (forums: any, top: any = {}) => parseConfig(config(forums, top), {}, dir);
 
     describe('config', () => {
         it('is optional', () => {
-            expect(parse(undefined).forum).toBeUndefined();
+            expect(parse(undefined).forums).toEqual([]);
         });
 
-        it('reads the avatar and the home page relative to the config file', () => {
+        it('reads the avatars and home pages relative to the config file', () => {
             const file = path.join(dir, 'rssmention.json5');
-            writeFileSync(file, config({ name: 'F', description: 'D', avatar: 'avatar.PNG', homepage: 'index.md', groups: ['c', 'a'] }));
-            const forum = loadConfig(file).forum!;
-            expect(forum).toMatchObject({ name: 'F', description: 'D', homepage: '# Welcome\n\nHello **forum**.\n', groups: ['c', 'a'] });
+            writeFileSync(file, config([{ host: 'f.example', name: 'F', description: 'D', avatar: 'avatar.PNG', homepage: 'index.md', groups: ['c', 'a'] }]));
+            const [forum] = loadConfig(file).forums;
+            expect(forum).toMatchObject({ host: 'f.example', name: 'F', description: 'D', homepage: '# Welcome\n\nHello **forum**.\n', groups: ['c', 'a'] });
             expect(forum.avatar).toEqual({ ext: 'png', contentType: 'image/png', data: PNG });
         });
 
-        it('lists all groups in config order by default', () => {
-            expect(parse({ name: 'F' }).forum!.groups).toEqual(['a', 'b', 'c']);
+        it('lists all groups in config order by default, and normalizes the host', () => {
+            const [forum, all] = parse([{ host: 'Forum.Example.', name: 'F' }, { host: '*', name: 'All' }]).forums;
+            expect(forum).toMatchObject({ host: 'forum.example', groups: ['a', 'b', 'c'] });
+            expect(all.host).toBe('*');
         });
 
         it.each([
-            [{}, /forum.name/],
-            [{ name: 'F', groups: [] }, /forum.groups/],
-            [{ name: 'F', groups: ['a', 'x'] }, /unknown group x/],
-            [{ name: 'F', groups: ['a', 'a'] }, /listed twice/],
-            [{ name: 'F', avatar: 'index.md' }, /forum.avatar must be an image/],
-            [{ name: 'F', avatar: 'missing.png' }, /cannot read missing.png/],
-            [{ name: 'F', homepage: 'missing.md' }, /cannot read missing.md/],
-            [{ name: 'F', banner: 'x' }, /unknown key banner/],
-        ])('rejects %j', (forum, message) => {
-            expect(() => parse(forum)).toThrow(ConfigError);
-            expect(() => parse(forum)).toThrow(message);
+            [[{ host: 'f.example' }], /forums\[0\]\.name/],
+            [[{ name: 'F' }], /forums\[0\]\.host/],
+            [[{ host: 'https://f.example', name: 'F' }], /must be a host name/],
+            [[{ host: 'f.example:8080', name: 'F' }], /must be a host name/],
+            [[{ host: '*.example', name: 'F' }], /must be a host name/],
+            [[{ host: 'f.example', name: 'F' }, { host: 'F.example', name: 'G' }], /forums\[1\]: the host f.example has a forum already/],
+            [[{ host: 'f.example', name: 'F', groups: [] }], /forums\[0\]\.groups/],
+            [[{ host: 'f.example', name: 'F', groups: ['a', 'x'] }], /unknown group x/],
+            [[{ host: 'f.example', name: 'F', groups: ['a', 'a'] }], /listed twice/],
+            [[{ host: 'f.example', name: 'F', avatar: 'index.md' }], /avatar must be an image/],
+            [[{ host: 'f.example', name: 'F', avatar: 'missing.png' }], /cannot read missing.png/],
+            [[{ host: 'f.example', name: 'F', homepage: 'missing.md' }], /cannot read missing.md/],
+            [[{ host: 'f.example', name: 'F', banner: 'x' }], /unknown key banner/],
+            [{ host: 'f.example', name: 'F' }, /forums must be an array/],
+        ])('rejects %j', (forums, message) => {
+            expect(() => parse(forums)).toThrow(ConfigError);
+            expect(() => parse(forums)).toThrow(message);
         });
 
-        it('needs a baseUrl without path', () => {
-            expect(() => parse({ name: 'F' }, { baseUrl: 'https://example.com/rm' })).toThrow(/root of its host/);
+        it('says that forum is now forums', () => {
+            expect(() => parse(undefined, { forum: { name: 'F' } })).toThrow(/forum is now forums/);
         });
     });
 
     describe('endpoints', () => {
         const app = () => createApp({ happyServer: false });
+        const TWO = [
+            { host: 'a.example', name: 'Forum A', description: 'All about A', avatar: 'avatar.PNG', homepage: 'index.md', groups: ['b', 'a'] },
+            { host: 'b.example', name: 'Forum B', groups: ['c'] },
+        ];
+        const hostMeta = (headers: Record<string, string>) => {
+            const req = request(app()).get('/.well-known/host-meta.json');
+            for (const [k, v] of Object.entries(headers)) req.set(k, v);
+            return req;
+        };
 
-        it('serves host-meta.json with the forum properties and the group feeds in order', async () => {
-            setConfig(parse({ name: 'The Forum', description: 'All about feeds', avatar: 'avatar.PNG', homepage: 'index.md', groups: ['b', 'a'] }));
-            const res = await request(app()).get('/.well-known/host-meta.json').expect(200);
-            expect(res.headers['content-type']).toMatch(/^application\/json/);
-            expect(res.headers['access-control-allow-origin']).toBe('*');
-            expect(res.body).toEqual({
+        it('serves each host its forum\'s host-meta.json, with the group feeds in order', async () => {
+            setConfig(parse(TWO));
+            const a = await hostMeta({ Host: 'a.example', 'X-Forwarded-Proto': 'https' }).expect(200);
+            expect(a.headers['content-type']).toMatch(/^application\/json/);
+            expect(a.headers['access-control-allow-origin']).toBe('*');
+            expect(a.body).toEqual({
                 properties: {
-                    'https://bigwide.net/ns/title': 'The Forum',
-                    'https://bigwide.net/ns/summary': 'All about feeds',
-                    'https://bigwide.net/ns/avatar': 'https://forum.example/icon.png',
+                    'https://bigwide.net/ns/title': 'Forum A',
+                    'https://bigwide.net/ns/summary': 'All about A',
+                    'https://bigwide.net/ns/avatar': 'https://a.example/icon.png',
                 },
                 links: [
-                    { rel: 'https://bigwide.net/ns/feed', type: 'application/feed+json', href: 'https://forum.example/groups/b/posts.json', titles: { default: 'Group B' } },
-                    { rel: 'https://bigwide.net/ns/feed', type: 'application/feed+json', href: 'https://forum.example/groups/a/posts.json', titles: { default: 'Group A' } },
-                    { rel: 'https://bigwide.net/ns/webpup-pages', type: 'text/markdown', href: 'https://forum.example/index.md',
+                    feedLink('b', 'Group B'),
+                    feedLink('a', 'Group A'),
+                    { rel: 'https://bigwide.net/ns/webpup-pages', type: 'text/markdown', href: 'https://a.example/index.md',
                         properties: { 'https://bigwide.net/ns/webpup-homepage': 'true' } },
                 ],
             });
+            const b = await hostMeta({ Host: 'B.example:443' }).expect(200);
+            expect(b.body).toEqual({ properties: { 'https://bigwide.net/ns/title': 'Forum B' }, links: [feedLink('c', 'Group C')] });
+            await hostMeta({ Host: 'c.example' }).expect(404);
         });
 
-        it('serves the home page and the avatar', async () => {
-            setConfig(parse({ name: 'F', avatar: 'avatar.PNG', homepage: 'index.md' }));
-            const md = await request(app()).get('/index.md').expect(200);
+        it('behind Cloudflare: the Host header and CF-Visitor\'s scheme, never X-Forwarded-Host', async () => {
+            setConfig(parse(TWO));
+            const res = await hostMeta({ Host: 'a.example', 'CF-Ray': '8a1b2c3d4e5f-FRA', 'CF-Visitor': '{"scheme":"https"}', 'X-Forwarded-Host': 'b.example' }).expect(200);
+            expect(res.body.properties['https://bigwide.net/ns/title']).toBe('Forum A');
+            expect(res.body.properties['https://bigwide.net/ns/avatar']).toBe('https://a.example/icon.png');
+        });
+
+        it('behind another proxy: X-Forwarded-Host and X-Forwarded-Proto', async () => {
+            setConfig(parse(TWO));
+            const res = await hostMeta({ Host: '127.0.0.1:3040', 'X-Forwarded-Host': 'a.example, proxy.internal', 'X-Forwarded-Proto': 'https' }).expect(200);
+            expect(res.body.properties['https://bigwide.net/ns/avatar']).toBe('https://a.example/icon.png');
+        });
+
+        it('serves the "*" forum to all other hosts, with their own address (local testing)', async () => {
+            setConfig(parse([...TWO, { host: '*', name: 'Local', avatar: 'avatar.PNG' }]));
+            const res = await hostMeta({ Host: 'localhost:3040' }).expect(200);
+            expect(res.body.properties).toEqual({ 'https://bigwide.net/ns/title': 'Local', 'https://bigwide.net/ns/avatar': 'http://localhost:3040/icon.png' });
+            expect((await hostMeta({ Host: 'b.example' })).body.properties['https://bigwide.net/ns/title']).toBe('Forum B');
+        });
+
+        it('serves each forum\'s home page and avatar', async () => {
+            setConfig(parse(TWO));
+            const md = await request(app()).get('/index.md').set('Host', 'a.example').expect(200);
             expect(md.headers['content-type']).toBe('text/markdown; charset=utf-8');
             expect(md.headers['content-security-policy']).toBe('sandbox');
             expect(md.text).toBe('# Welcome\n\nHello **forum**.\n');
-            const icon = await request(app()).get('/icon.png').expect(200);
+            const icon = await request(app()).get('/icon.png').set('Host', 'a.example').expect(200);
             expect(icon.headers['content-type']).toBe('image/png');
             expect(icon.headers['x-content-type-options']).toBe('nosniff');
             expect(Buffer.compare(icon.body, PNG)).toBe(0);
-            await request(app()).get('/icon.jpg').expect(404);
+            await request(app()).get('/icon.jpg').set('Host', 'a.example').expect(404);
+            // Forum B has neither.
+            await request(app()).get('/index.md').set('Host', 'b.example').expect(404);
+            await request(app()).get('/icon.png').set('Host', 'b.example').expect(404);
         });
 
-        it('has only what is configured', async () => {
-            setConfig(parse({ name: 'F' }));
-            const res = await request(app()).get('/.well-known/host-meta.json').expect(200);
-            expect(res.body.properties).toEqual({ 'https://bigwide.net/ns/title': 'F' });
-            expect(res.body.links).toHaveLength(3);
-            await request(app()).get('/index.md').expect(404);
-            await request(app()).get('/icon.png').expect(404);
-        });
-
-        it('serves nothing without a forum', async () => {
+        it('serves nothing without forums', async () => {
             setConfig(parse(undefined));
-            await request(app()).get('/.well-known/host-meta.json').expect(404);
-            await request(app()).get('/index.md').expect(404);
+            await hostMeta({ Host: 'a.example' }).expect(404);
+            await request(app()).get('/index.md').set('Host', 'a.example').expect(404);
         });
     });
 });

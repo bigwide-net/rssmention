@@ -9,6 +9,8 @@ export interface IncomingHttpRequest {
     headers: {[key: string]: string};
     pathParameters: {[key: string]: string};
     sourceIp?: string;
+    // The connection's scheme (http, https), not what a proxy says.
+    protocol?: string;
     // Headers the handler wants set on the response, applied by the Express wrapper.
     responseHeaders?: {[name: string]: string};
     // Status code for successful responses (default 200).

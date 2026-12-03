@@ -5,6 +5,10 @@
     // varDir: "./var",                           // RSSMENTION_VAR overrides
     // sendMentions: true,                        // send RFC-11 mentions for republished posts and comments
     moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (RFC-10 identities: domains)
+    // websub: {                                  // the WebSub hub of the posts feeds, at /websub (false: none)
+    //     maxSubscribers: 1000,                  // subscriptions over all feeds, at most
+    //     trustedDomains: ["feedly.com", "inoreader.com", "downread.com"], // cloud readers accepted beyond that (default: the big ones)
+    // },
 
     groups: {
         // "default" is not a group, but the template for all others: each group is merged on top of it
@@ -70,13 +74,16 @@
         },
     },
 
-    forum: { // optional: the groups as boards of one forum, described in /.well-known/host-meta.json. baseUrl must have no path
-        name: "Two Waves Forum",
-        description: "Discussions about RSS, podcasts and open social networks", // optional
-        // avatar: "forum/avatar.png", // optional, relative to this file: served at /icon.png. Square, >= 400x400 pixels
-        // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
-        groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
-    },
+    forums: [ // optional: groups as the boards of forums, each on a host of its own, described in its /.well-known/host-meta.json
+        {
+            host: "forum.twowavesandadot.blog", // the host name it is served on (it must reach this service); "*": all other hosts (local testing)
+            name: "Two Waves Forum",
+            description: "Discussions about RSS, podcasts and open social networks", // optional
+            // avatar: "forum/avatar.png", // optional, relative to this file: served at /icon.png. Square, >= 400x400 pixels
+            // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
+            groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
+        },
+    ],
 
     feedComments: { // comments and mentions for feeds published elsewhere, e.g. a blog or a PUPS feed
         default: { // the template for all feeds, as for groups

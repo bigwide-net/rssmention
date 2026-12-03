@@ -44,6 +44,8 @@ export interface FeedView {
     title: string;
     description: string;
     url: (format: FeedFormat) => string;
+    // the WebSub hub of the feed, if it is a topic
+    hub?: string;
     archives?: ArchivesView; // a feed file with archives
     archive?: ArchiveView; // an archive
     items: ItemView[];
@@ -139,6 +141,7 @@ export function renderJson(config: Config, feed: FeedView): string {
         feed_url: feed.url('json'),
         ...(feed.archive ? { user_comment: `This is an archive of ${feed.archive.feed('json')}. New items appear in the feed at _archive.updates_url, older ones are in the archive at next_url.` } : {}),
         ...(next ? { next_url: next('json') } : {}),
+        ...(feed.hub ? { hubs: [{ type: 'WebSub', url: feed.hub }] } : {}),
         // RFC-13: archives leave out what describes the live feed
         ...(feed.archive ? {} : { _submissions: submissionsJson(config, feed.space) }),
         ...(feed.space.socialSpec ? { _source: { about: SOURCE_ABOUT, accounts: { socialspec: '@' + feed.space.socialSpec } } } : {}),
@@ -204,6 +207,7 @@ export function renderRss(config: Config, feed: FeedView): string {
         el('description', feed.description),
         el('atom:link', undefined, { rel: 'self', href: feed.url('xml'), type: 'application/rss+xml' }),
         el('atom:link', undefined, { rel: 'webmention', href: commentUrl(config, feed.space) }),
+        feed.hub ? el('atom:link', undefined, { rel: 'hub', href: feed.hub }) : '',
         // RFC 5005: the feed file links the newest archive, each archive the feed file and the next older archive
         feed.archives ? el('atom:link', undefined, { rel: 'prev-archive', href: feed.archives.newest('xml') }) : '',
         feed.archive ? el('atom:link', undefined, { rel: 'current', href: feed.archive.feed('xml') }) : '',

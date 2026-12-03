@@ -100,10 +100,12 @@ export interface ImageFile {
 }
 
 /**
- * Optional: the groups as boards of one forum. The forum is described in /.well-known/host-meta.json, which
- * lists the feeds of its groups.
+ * Optional: groups as the boards of a forum, on a host of its own. The forum is described in the host's
+ * /.well-known/host-meta.json, which lists the feeds of its groups.
  */
 export interface ForumConfig {
+    // The host name whose requests it answers, lower-case (ASCII form), or '*' for all others (local testing).
+    host: string;
     name: string;
     description?: string;
     // served at /icon.<ext>
@@ -113,6 +115,22 @@ export interface ForumConfig {
     // ids of the forum's groups, in the order they appear
     groups: string[];
 }
+
+/**
+ * The WebSub hub (lib/websub.ts) for the groups' posts feeds. At most `maxSubscribers` subscriptions over
+ * all feeds; callbacks on `trustedDomains` (well-known cloud feed readers, subdomains included) beyond that.
+ */
+export interface WebSubConfig {
+    enabled: boolean;
+    maxSubscribers: number;
+    // domains, lower-case, in ASCII form
+    trustedDomains: string[];
+}
+
+export const DEFAULT_MAX_SUBSCRIBERS = 1000;
+export const MAX_SUBSCRIBERS = 100_000;
+// Cloud feed readers whose callbacks are accepted beyond maxSubscribers, as domains (subdomains included).
+export const TRUSTED_READERS = ['downread.com', 'feedly.com', 'inoreader.com', 'feedbin.com', 'newsblur.com', 'theoldreader.com', 'bazqux.com'];
 
 export interface Config {
     port: number;
@@ -125,7 +143,9 @@ export interface Config {
     moderators: string[];
     groups: Record<string, SpaceConfig>;
     feedComments: Record<string, SpaceConfig>;
-    forum?: ForumConfig;
+    // The forums, by the host they are served on (a request's host picks one, see handler/forum.ts).
+    forums: ForumConfig[];
+    websub: WebSubConfig;
 }
 
 export const RSSMENTION_NS = 'https://rssmention.bigwide.net/';
@@ -386,40 +406,85 @@ function readConfigFile(where: string, file: string, baseDir: string): Buffer {
     }
 }
 
-function parseForum(raw: any, groups: Record<string, SpaceConfig>, baseUrl: URL, baseDir: string): ForumConfig | undefined {
-    if (raw === undefined) return undefined;
-    if (!isPlainObject(raw)) throw new ConfigError('forum must be an object');
+/** A forum's host: a host name without scheme, port or path, lower-case and in ASCII form; '*' stays. */
+export function forumHost(host: string): string | undefined {
+    if (host == '*') return host;
+    if (!/^[^\s/:@?#*]+$/.test(host)) return undefined;
+    const ascii = domainToASCII(host.toLowerCase().replace(/\.$/, ''));
+    return /^[a-z0-9.-]+$/.test(ascii) ? ascii : undefined;
+}
+
+function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig {
+    if (!isPlainObject(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
-        if (!['name', 'description', 'avatar', 'homepage', 'groups'].includes(key))
-            throw new ConfigError(`forum: unknown key ${key}`);
-    if (baseUrl.pathname != '/')
-        throw new ConfigError('forum: baseUrl must be the root of its host, without a path, to serve /.well-known/host-meta.json');
+        if (!['host', 'name', 'description', 'avatar', 'homepage', 'groups'].includes(key))
+            throw new ConfigError(`${where}: unknown key ${key}`);
+    const host = forumHost(requireString(`${where}.host`, raw.host)!);
+    if (!host) throw new ConfigError(`${where}.host must be a host name, e.g. "forum.example.com", or "*" for all others`);
     const ids = raw.groups ?? Object.keys(groups);
-    if (!Array.isArray(ids) || !ids.length) throw new ConfigError('forum.groups must be a non-empty array of group ids');
+    if (!Array.isArray(ids) || !ids.length) throw new ConfigError(`${where}.groups must be a non-empty array of group ids`);
     ids.forEach((id, i) => {
-        if (typeof id != 'string' || !groups[id]) throw new ConfigError(`forum.groups[${i}]: unknown group ${id}`);
-        if (ids.indexOf(id) != i) throw new ConfigError(`forum.groups: ${id} is listed twice`);
+        if (typeof id != 'string' || !groups[id]) throw new ConfigError(`${where}.groups[${i}]: unknown group ${id}`);
+        if (ids.indexOf(id) != i) throw new ConfigError(`${where}.groups: ${id} is listed twice`);
     });
-    const avatarFile = requireString('forum.avatar', raw.avatar, true);
+    const avatarFile = requireString(`${where}.avatar`, raw.avatar, true);
     let avatar: ImageFile | undefined;
     if (avatarFile) {
         const ext = path.extname(avatarFile).slice(1).toLowerCase();
-        if (!IMAGE_TYPES[ext]) throw new ConfigError(`forum.avatar must be an image file (${Object.keys(IMAGE_TYPES).join(', ')})`);
-        avatar = { ext, contentType: IMAGE_TYPES[ext], data: readConfigFile('forum.avatar', avatarFile, baseDir) };
+        if (!IMAGE_TYPES[ext]) throw new ConfigError(`${where}.avatar must be an image file (${Object.keys(IMAGE_TYPES).join(', ')})`);
+        avatar = { ext, contentType: IMAGE_TYPES[ext], data: readConfigFile(`${where}.avatar`, avatarFile, baseDir) };
     }
-    const homepageFile = requireString('forum.homepage', raw.homepage, true);
+    const homepageFile = requireString(`${where}.homepage`, raw.homepage, true);
     return {
-        name: requireString('forum.name', raw.name)!,
-        description: requireString('forum.description', raw.description, true),
+        host,
+        name: requireString(`${where}.name`, raw.name)!,
+        description: requireString(`${where}.description`, raw.description, true),
         avatar,
-        homepage: homepageFile && readConfigFile('forum.homepage', homepageFile, baseDir).toString('utf8'),
+        homepage: homepageFile && readConfigFile(`${where}.homepage`, homepageFile, baseDir).toString('utf8'),
         groups: ids,
     };
 }
 
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
+
+// `websub: false` turns the hub off; an object may set enabled, maxSubscribers and trustedDomains.
+function parseWebSub(raw: any): WebSubConfig {
+    if (raw === false) raw = { enabled: false };
+    raw ??= {};
+    if (!isPlainObject(raw)) throw new ConfigError('websub must be an object or false');
+    for (const key of Object.keys(raw))
+        if (!['enabled', 'maxSubscribers', 'trustedDomains'].includes(key)) throw new ConfigError(`websub: unknown key ${key}`);
+    const { enabled = true, maxSubscribers = DEFAULT_MAX_SUBSCRIBERS, trustedDomains = TRUSTED_READERS } = raw;
+    if (typeof enabled != 'boolean') throw new ConfigError('websub.enabled must be a boolean');
+    if (!Number.isInteger(maxSubscribers) || maxSubscribers < 0 || maxSubscribers > MAX_SUBSCRIBERS)
+        throw new ConfigError(`websub.maxSubscribers must be a whole number from 0 to ${MAX_SUBSCRIBERS}`);
+    if (!Array.isArray(trustedDomains)) throw new ConfigError('websub.trustedDomains must be an array of domains');
+    return {
+        enabled,
+        maxSubscribers,
+        trustedDomains: trustedDomains.map((d, i) => {
+            const domain = typeof d == 'string' && domainToASCII(d.trim().toLowerCase().replace(/^\*?\./, '').replace(/\.$/, ''));
+            if (!domain || !DOMAIN.test(domain)) throw new ConfigError(`websub.trustedDomains[${i}] must be a domain, e.g. "feedly.com"`);
+            return domain;
+        }),
+    };
+}
+
+const fail = (message: string): never => { throw new ConfigError(message); };
+
+function parseForums(raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig[] {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) throw new ConfigError('forums must be an array of forums');
+    const forums = raw.map((f, i) => parseForum(`forums[${i}]`, f, groups, baseDir));
+    forums.forEach((f, i) => {
+        if (forums.findIndex(o => o.host == f.host) != i) throw new ConfigError(`forums[${i}]: the host ${f.host} has a forum already`);
+    });
+    return forums;
+}
+
 /**
- * Parses the config. `baseDir` is the directory that the files named in the config (forum.avatar,
- * forum.homepage) are relative to, normally the config file's directory.
+ * Parses the config. `baseDir` is the directory that the files named in the config (the forums' avatar
+ * and homepage) are relative to, normally the config file's directory.
  */
 export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, baseDir = '.'): Config {
     let raw: any;
@@ -451,7 +516,8 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
         moderators: parseModerators('moderators', raw.moderators),
         groups,
         feedComments,
-        forum: parseForum(raw.forum, groups, parsedBase, baseDir),
+        forums: parseForums(raw.forum !== undefined ? fail('forum is now forums, an array of forums with a host each') : raw.forums, groups, baseDir),
+        websub: parseWebSub(raw.websub),
     };
 }
 

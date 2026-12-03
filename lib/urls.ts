@@ -103,11 +103,6 @@ export function mentionUrl(config: Config, space: SpaceConfig): string {
 }
 
 // The moderation queue of all spaces that the reader moderates.
-// Forum files at the root of baseUrl (config.forum).
-export const hostMetaUrl = (config: Config) => `${config.baseUrl}/.well-known/host-meta.json`;
-export const forumHomepageUrl = (config: Config) => `${config.baseUrl}/index.md`;
-export const forumIconUrl = (config: Config, ext: string) => `${config.baseUrl}/icon.${ext}`;
-
 export function combinedQueueUrl(config: Config): string {
     return `${config.baseUrl}/queue.json`;
 }
