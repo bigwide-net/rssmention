@@ -313,9 +313,14 @@ describe('moderation queue', () => {
             expect((await queue()).body.items.map((i: any) => [i.id, i.title])).toEqual([[guid, 'Changed title']]);
         });
 
-        it('are withdrawn when the source is gone', async () => {
+        it('are withdrawn when the source answers 410, and stay on a 404 or any other error', async () => {
             const { guid } = await submitPost();
-            sources[ALICE] = { status: 404, body: '' };
+            for (const status of [404, 403, 500]) {
+                sources[ALICE] = { status, body: '' };
+                expect((await submit(ALICE, `${G}/posts.xml`)).status).toMatchObject({ status: 'failure', code: 'fetch-failed' });
+                expect((await queue()).body.items.map((i: any) => i.id)).toEqual([guid]);
+            }
+            sources[ALICE] = { status: 410, body: '' };
             expect((await submit(ALICE, `${G}/posts.xml`)).status).toEqual({ status: 'deleted' });
             expect((await queue()).body.items).toEqual([]);
             expect((await act('approve', guid)).status).toBe(404);
@@ -436,7 +441,7 @@ describe('moderation queue', () => {
             const { guid } = await submitPost();
             await submitPost({ title: 'Edited' });
             expect((await queue()).body.items.map((i: any) => [i.id, i.title])).toEqual([[guid, 'Edited']]);
-            sources[ALICE] = { status: 404, body: '' };
+            sources[ALICE] = { status: 410, body: '' };
             await submit(ALICE, `${G}/posts.xml`);
             expect((await queue()).body.items).toEqual([]);
         });

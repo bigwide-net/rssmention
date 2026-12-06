@@ -76,7 +76,7 @@ export function submissionsJson(config: Config, space: SpaceConfig) {
             ...(space.acceptComments ? { comments: policies(space.comments) } : {}),
             ...(space.acceptMentions ? { mentions: { url: mentionUrl(config, space), republish: MENTION_REPUBLISH } } : {}),
         },
-        // rssmention always republishes in full; RFC-4 also defines 'summary' and 'no'.
+        // feedboard always republishes in full; RFC-4 also defines 'summary' and 'no'.
         republish: 'full',
     };
 }

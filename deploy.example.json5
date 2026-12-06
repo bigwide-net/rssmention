@@ -1,25 +1,25 @@
-// Copy to deploy.json5 (git-ignored) and run `bin/rssmention-control.sh install`.
+// Copy to deploy.json5 (git-ignored) and run `bin/feedboard-control.sh install`.
 // Relative paths resolve against the repo root. Keep secret files out of git.
 {
-  // SSH connection to the server rssmention runs on. The user needs sudo there;
+  // SSH connection to the server feedboard runs on. The user needs sudo there;
   // the service runs as this user.
   sshHost: "example.com",
   sshUser: "deploy",
   sshPort: 22,
 
-  // TCP port rssmention listens on (RSSMENTION_PORT). Leave "" to use `port` from
+  // TCP port feedboard listens on (FEEDBOARD_PORT). Leave "" to use `port` from
   // the config file. Put a TLS reverse proxy (nginx, Caddy, Cloudflare) in front.
   appPort: 3040,
 
   // Where the app code is installed on the server.
-  remoteDir: "/opt/rssmention",
+  remoteDir: "/opt/feedboard",
 
-  // Where rssmention stores its data (RSSMENTION_VAR). Survives redeploys.
-  dataDir: "/var/rssmention",
+  // Where feedboard stores its data (FEEDBOARD_VAR). Survives redeploys.
+  dataDir: "/var/feedboard",
 
-  // Local rssmention config (see rssmention.example.json5). It is checked, then
+  // Local feedboard config (see feedboard.example.json5). It is checked, then
   // uploaded on every install. It holds the admin tokens: keep it out of git.
-  configFile: "rssmention.json5",
+  configFile: "feedboard.json5",
 
   // Optional local file with the sudo password of sshUser on the server, fed to
   // `sudo -S`. Leave "" if sshUser has passwordless sudo.

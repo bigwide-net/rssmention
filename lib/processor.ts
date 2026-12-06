@@ -546,8 +546,9 @@ export async function processSubmission(sub: Submission): Promise<void> {
             source: sub.source, target: sub.target, submittedAt: submittedAt.toISOString(), ...(sub.update ? { edit: true } : {}),
         },
     };
-    const fail = async (failure: Failure, item = placeholder) => {
-        if (sub.queued) await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == sub.guid));
+    // An unreadable source changes nothing: the version that waits in the moderation queue stays.
+    const fail = async (failure: Failure, item = placeholder, unreadable = false) => {
+        if (sub.queued && !unreadable) await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == sub.guid));
         return recordFailure(space, item, failure);
     };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
@@ -556,20 +557,23 @@ export async function processSubmission(sub: Submission): Promise<void> {
     try {
         res = await processorDeps.fetchFeed(sub.source);
     } catch (err: any) {
-        return fail({ code: 'fetch-failed', text: err.message });
+        return fail({ code: 'fetch-failed', text: err.message }, placeholder, true);
     }
-    if ((res.status == 404 || res.status == 410) && sub.queued)
+    // Only a 410 deletes; a 404 or any other error changes nothing (RFC-4 "Edits and deletes"). Mentions keep
+    // RFC-11's rule, under which a 404 withdraws them too.
+    const gone = res.status == 410 || res.status == 404 && !!sub.mention;
+    if (gone && sub.queued)
         return withdrawQueued(space, sub.guid);
-    if ((res.status == 404 || res.status == 410) && sub.update && mayDelete)
+    if (gone && sub.update && mayDelete)
         return deleteItem(space, sub.guid, !!sub.mention);
     if (res.status < 200 || res.status >= 300)
-        return fail({ code: 'fetch-failed', text: `The source returned HTTP ${res.status}` });
+        return fail({ code: 'fetch-failed', text: `The source returned HTTP ${res.status}` }, placeholder, true);
 
     let feed;
     try {
         feed = parseFeed(res.body);
     } catch (err: any) {
-        if (err instanceof FeedParseError) return fail({ code: 'invalid-feed', text: err.message });
+        if (err instanceof FeedParseError) return fail({ code: 'invalid-feed', text: err.message }, placeholder, true);
         throw err;
     }
     const fragment = fragmentOf(sub.source);

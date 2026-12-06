@@ -1,8 +1,9 @@
 // The forums (config.forums): groups as the boards of a site, each forum on a host of its own. The request's
 // host picks the forum. /.well-known/host-meta.json describes it with the site properties of RFC-6 and lists
 // the feeds of its groups (RFC-7), so that clients find all of them from the domain alone. Optionally,
-// /index.md is its home page and /icon.<ext> its avatar.
-import { ForumConfig, forumHost, getConfig } from '../lib/config';
+// /index.md is its home page and /icon.<ext> its avatar. With config.ui, the host also serves the web
+// interface, feedboard-ui, at / and /p/*.
+import { ForumConfig, forumHost, getConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
@@ -102,3 +103,43 @@ export async function forumIconHandler(_log: LogContext, event: IncomingHttpRequ
     setFileHeaders(event);
     return new RawResponse(avatar.data, avatar.contentType);
 }
+
+// ---- The web interface (config.ui): feedboard-ui on every forum's host ----
+
+// What the interface reads at /feedboard-ui-config.json: no theme selector (the theme is the forum's).
+const UI_SETTINGS = JSON.stringify({ 'theme-selector': false });
+
+function getUi(event: IncomingHttpRequest) {
+    const { ui } = getConfig();
+    if (!ui) throw new NotFoundError('Not found');
+    return { ui, forum: getForum(event).forum };
+}
+
+/** The page: /index.html and /p/* (the interface's URLs) serve its index.html. */
+export async function forumPageHandler(_log: LogContext, event: IncomingHttpRequest) {
+    const { ui } = getUi(event);
+    event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+    return new RawResponse(ui.indexHtml, 'text/html; charset=utf-8');
+}
+
+/** /: the interface's page, on a forum's host. Otherwise it only says that feedboard runs. */
+export async function rootHandler(log: LogContext, event: IncomingHttpRequest) {
+    return getConfig().ui && forumOf(requestHost(event.headers)) ? forumPageHandler(log, event) : new RawResponse('feedboard running', 'text/html; charset=utf-8');
+}
+
+const UI_ASSETS: Record<string, { type: string, body: (ui: UiConfig, forum: ForumConfig) => string | Buffer }> = {
+    'feedboard-ui.js': { type: 'text/javascript; charset=utf-8', body: ui => ui.script },
+    'feedboard-ui.css': { type: 'text/css; charset=utf-8', body: ui => ui.style },
+    'theme.css': { type: 'text/css; charset=utf-8', body: (_ui, forum) => forum.theme ?? '' },
+    'feedboard-ui-config.json': { type: 'application/json; charset=utf-8', body: () => UI_SETTINGS },
+};
+
+export const UI_ASSET_FILES = Object.keys(UI_ASSETS);
+
+/** The interface's script and styles, the forum's theme, and the interface's settings: /<file>. */
+export const forumUiAssetHandler = (file: string) => async (_log: LogContext, event: IncomingHttpRequest) => {
+    const { ui, forum } = getUi(event);
+    const asset = UI_ASSETS[file];
+    event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': CACHE_CONTROL, 'X-Content-Type-Options': 'nosniff' };
+    return new RawResponse(asset.body(ui, forum), asset.type);
+};

@@ -1,0 +1,10 @@
+{
+  "themes": [
+    { "id": "paper", "title": "Paper", "description": "Warm paper and serif type, rules instead of boxes" },
+    { "id": "slate", "title": "Slate", "description": "Always dark, cool grays and a muted blue" },
+    { "id": "compact", "title": "Compact", "description": "Dense rows and small type, for busy boards" },
+    { "id": "classic", "title": "Classic", "description": "A traditional bulletin board: header bars, boxed posts, table-like lists" },
+    { "id": "sidebar", "title": "Sidebar", "description": "Forum and boards in a column on the left (wide screens)" },
+    { "id": "contrast", "title": "High contrast", "description": "Black and white, underlined links, strong focus rings" }
+  ]
+}

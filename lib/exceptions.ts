@@ -1,4 +1,4 @@
-// Subset of t-lib-backend/server/exceptions.ts (mono repo), plus rssmention-specific errors.
+// Subset of t-lib-backend/server/exceptions.ts (mono repo), plus feedboard-specific errors.
 
 export class HttpError extends Error {
     // headers: set on the error response, e.g. WWW-Authenticate

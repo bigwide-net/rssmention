@@ -1,5 +1,5 @@
 // Checking RFC-10 identity tokens: short-lived JWTs (RFC 9068, RS256) that a user's PUPS server signs to
-// prove to rssmention that its owner acts, e.g. a moderator who reads the moderation queue or approves
+// prove to feedboard that its owner acts, e.g. a moderator who reads the moderation queue or approves
 // a submission. The issuer is found from the domain in `sub`: its host-meta.json names the PUPS
 // configuration document (RFC-6), whose `issuer` must equal `iss` and whose `jwks_uri` has the keys.
 // The cheap checks come first, so that a bad token never makes the server fetch anything.

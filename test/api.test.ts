@@ -14,7 +14,7 @@ const G = 'https://rm.example/groups/twowaves';
 const ALICE = 'https://alice.example/feed.xml';
 const BOB = 'https://bob.example/feed.json';
 
-describe('rssmention API', () => {
+describe('feedboard API', () => {
     let cleanup: () => void;
     let app: ReturnType<typeof createApp>;
     let sources: Record<string, { status: number, body: string }>;
@@ -458,6 +458,16 @@ describe('rssmention API', () => {
             expect(res).toEqual({ guid: post, status: { status: 'deleted' } });
             expect((await feed('/groups/twowaves/posts.json')).items).toEqual([]);
             expect(await readPostMeta('groups/twowaves', post)).toBeUndefined();
+        });
+
+        it('does not delete when the source answers 404 or any other error but 410', async () => {
+            setup({ submissionRules: { general: { allowDelete: true } } });
+            await publishPost();
+            for (const status of [404, 403, 500]) {
+                sources[ALICE] = { status, body: '' };
+                expect((await submit(ALICE, `${G}/posts.xml`)).status.code).toBe('fetch-failed');
+                expect((await feed('/groups/twowaves/posts.json')).items).toHaveLength(1);
+            }
         });
 
         it('deletes a comment that disappeared from its feed', async () => {

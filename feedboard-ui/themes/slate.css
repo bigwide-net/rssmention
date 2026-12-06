@@ -1,0 +1,22 @@
+/* feedboard-ui theme "slate": always dark, cool grays and a muted blue. */
+:root:root {
+    --fb-bg: #15181c;
+    --fb-surface: #1d2126;
+    --fb-text: #e4e7eb;
+    --fb-text-2: #bfc5cc;
+    --fb-muted: #8d959f;
+    --fb-line: #2f353c;
+    --fb-line-soft: #262b31;
+    --fb-thread: #363d45;
+    --fb-tint: #232830;
+    --fb-accent: #8fb3d9;
+    --fb-on-accent: #10161d;
+    --fb-link: #a9c6e6;
+    --fb-error: #ff8a80;
+    --fb-radius: 6px;
+    color-scheme: dark;
+}
+.fb-header { background: #1a1e23; }
+.fb-tab[aria-current="page"] { color: #fff; }
+.fb-thread:hover { background: color-mix(in srgb, var(--fb-surface) 92%, #fff); }
+.fb-follow-menu { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }

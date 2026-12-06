@@ -13,8 +13,8 @@ import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, fee
 import {
     approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
 } from './handler/admin';
-import { forumHomepageHandler, forumIconHandler, hostMetaHandler } from './handler/forum';
-import { hubGetHandler, hubHandler } from './handler/websub';
+import { forumHomepageHandler, forumIconHandler, forumPageHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
+import { hubGetHandler, hubHandler, hubPublishHandler } from './handler/websub';
 import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
 function convertHeaders(headers: QueryString.ParsedQs | Record<string, any>): Record<string, string> {
@@ -87,11 +87,12 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.use(rateLimiter);
     const finishHappyServerInit = options.happyServer !== false ? initHappyServer(app, { vitals: {} }) : undefined;
 
-    app.get('/', (_req, res) => {
-        res.send('rssmention running');
-    });
-
-    // The forum (config.forum): its description, the feeds of its groups, its home page and avatar
+    // The forum (config.forums): its description, the feeds of its groups, its home page and avatar, and
+    // with config.ui the web interface (feedboard-ui). Without it, / only says that feedboard runs.
+    app.get('/', wrapHandlerExpress(rootHandler));
+    app.get(['/index.html', '/p/*splat'], wrapHandlerExpress(forumPageHandler));
+    for (const asset of UI_ASSET_FILES)
+        app.get('/' + asset, wrapHandlerExpress(forumUiAssetHandler(asset)));
     app.get('/.well-known/host-meta.json', wrapHandlerExpress(hostMetaHandler));
     app.get('/index.md', wrapHandlerExpress(forumHomepageHandler));
     app.get('/icon.:ext', wrapHandlerExpress(forumIconHandler));
@@ -148,17 +149,21 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/comments/:feed/admin/posts/:guid', wrapHandlerExpress(getFeedPostHandler));
     app.put('/comments/:feed/admin/posts/:guid/commenting', wrapHandlerExpress(setCommentingHandler));
     app.get('/comments/:feed/admin/:log', wrapHandlerExpress(listLogHandler));
+    // The WebSub hub of the feed, if it has a websubToken
+    app.post('/comments/:feed/websub', wrapHandlerExpress(hubHandler));
+    app.get('/comments/:feed/websub', wrapHandlerExpress(hubGetHandler));
+    app.post('/comments/:feed/websub/publish', wrapHandlerExpress(hubPublishHandler));
 
     finishHappyServerInit?.();
     return app;
 }
 
 export function startController(config: Config) {
-    console.log('Starting rssmention');
+    console.log('Starting feedboard');
     setConfig(config);
     startStatusCleanup();
     const app = createApp();
     app.listen(getConfig().port, '0.0.0.0', () => {
-        console.log(`rssmention running on http://localhost:${config.port}, public URL ${config.baseUrl}`);
+        console.log(`feedboard running on http://localhost:${config.port}, public URL ${config.baseUrl}`);
     });
 }

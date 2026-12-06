@@ -1,4 +1,4 @@
-// RFC-11 mentions for republished posts and comments: rssmention publishes them, so it notifies the
+// RFC-11 mentions for republished posts and comments: feedboard publishes them, so it notifies the
 // people they answer (reply mentions to the author of the answered item, unless it has notifyReplies:
 // false) and name (@host handles in the text). Endpoints are found in the domain's host-meta.json.
 // Sending never delays publishing. Each account is notified at most once per item: failed deliveries

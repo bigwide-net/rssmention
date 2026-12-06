@@ -1,7 +1,7 @@
 {
-  "name": "rssmention",
+  "name": "feedboard",
   "version": "1.0.0",
-  "description": "Webmention receiver for RSS and JSON Feed based discussion groups",
+  "description": "Discussion boards and feed comments with rssmention (RSS / JSON Feed plus Webmention)",
   "private": true,
   "main": "server.ts",
   "scripts": {

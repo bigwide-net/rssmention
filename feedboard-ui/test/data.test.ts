@@ -1,0 +1,60 @@
+import { archivesOf, archiveUrl, boardLinks, boardNameOf, configOf, rssUrlOf } from '../src/data';
+
+const NS = 'https://bigwide.net/ns/';
+
+describe('boards', () => {
+    test('names from feedboard URLs, else the file', () => {
+        expect(boardNameOf('https://fb.example/groups/twowaves/posts.json')).toBe('twowaves');
+        expect(boardNameOf('https://blog.example/feed/photos.json')).toBe('photos');
+        expect(boardNameOf('https://blog.example/news/feed.json')).toBe('news');
+        expect(boardNameOf('https://blog.example/feed.json')).toBe('feed');
+    });
+
+    test('the RSS version of feedboard posts feeds', () => {
+        expect(rssUrlOf('https://fb.example/groups/twowaves/posts.json')).toBe('https://fb.example/groups/twowaves/posts.xml');
+        expect(rssUrlOf('https://blog.example/feed.json')).toBeUndefined();
+        expect(rssUrlOf('https://fb.example/groups/a/archive/posts.000001.json')).toBeUndefined();
+    });
+
+    test('links: JSON feeds on any host, in order, unique names', () => {
+        const links = boardLinks({links: [
+            {rel: NS + 'feed', type: 'application/feed+json', href: 'https://fb.example/groups/a/posts.json', titles: {default: 'A', de: 'A (de)'}},
+            {rel: NS + 'feed', type: 'application/rss+xml', href: 'https://fb.example/groups/a/posts.xml'},
+            {rel: NS + 'feed', href: 'https://other.example/groups/a/posts.json'},
+            {rel: NS + 'feed', href: 'https://fb.example/groups/a/posts.json#x'},
+            {rel: NS + 'webpup-pages', href: 'https://f.example/index.md'},
+            {rel: NS + 'feed', href: 'javascript:alert(1)'},
+        ]}, 'https://f.example', 'de');
+        expect(links).toEqual([
+            {name: 'a', url: 'https://fb.example/groups/a/posts.json', title: 'A (de)'},
+            {name: 'a-2', url: 'https://other.example/groups/a/posts.json', title: undefined},
+        ]);
+    });
+});
+
+describe('RFC-13 archives', () => {
+    const feed = (a: object) => ({version: 'https://jsonfeed.org/version/1.1', items: [], _archive: a});
+
+    test('with a template', () => {
+        const archives = archivesOf(feed({archive_url: 'https://fb.example/groups/g/archive/posts.000004.json',
+            archive_template: 'https://fb.example/groups/g/archive/posts.{number}.json', archive_size: 50}), 'https://fb.example/groups/g/posts.json')!;
+        expect(archives).toMatchObject({newest: 4, size: 50});
+        expect(archiveUrl(archives, 0)).toBe('https://fb.example/groups/g/archive/posts.000000.json');
+        expect(archiveUrl(archives, 4)).toBe('https://fb.example/groups/g/archive/posts.000004.json');
+        expect(archiveUrl(archives, 5)).toBeUndefined();
+    });
+
+    test('without a template: only the newest', () => {
+        const archives = archivesOf(feed({archive_url: 'archive/latest.json'}), 'https://fb.example/groups/g/posts.json')!;
+        expect(archives).toEqual({newest: 0, newestUrl: 'https://fb.example/groups/g/archive/latest.json', size: 20});
+        expect(archiveUrl(archives, 0)).toBe('https://fb.example/groups/g/archive/latest.json');
+    });
+
+    test('none', () => expect(archivesOf(feed({next_index: 3}), 'https://fb.example/')).toBeUndefined());
+});
+
+test('config', () => {
+    expect(configOf(undefined)).toEqual({embeds: 'on', themeSelector: true});
+    expect(configOf('{}')).toEqual({embeds: 'on', themeSelector: false});
+    expect(configOf('{"embeds": "consent", "theme-selector": true}')).toEqual({embeds: 'consent', themeSelector: true});
+});

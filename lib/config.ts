@@ -86,6 +86,9 @@ export interface SpaceConfig {
     // feeds only: the URLs of the feed whose posts accept comments, e.g. its RSS and JSON versions.
     // Targets are <feed URL>#<guid>.
     feeds?: string[];
+    // feeds only: the token with which the feed's publisher notifies the feed's WebSub hub of changes
+    // (/comments/<feed>/websub/publish). Without, the feed has no hub.
+    websubToken?: string;
     moderation: ModerationConfig;
     // Hosts of the domains that may moderate the space (RFC-10 identity tokens), besides the global ones.
     moderators: string[];
@@ -114,7 +117,21 @@ export interface ForumConfig {
     homepage?: string;
     // ids of the forum's groups, in the order they appear
     groups: string[];
+    // CSS served at /theme.css with the web interface (config.ui), e.g. a theme of feedboard-ui
+    theme?: string;
 }
+
+/**
+ * Optional: the web interface of the forums, a build of feedboard-ui (feedboard-ui/dist), served on every
+ * forum's host at / and /p/*. The files are read at startup.
+ */
+export interface UiConfig {
+    indexHtml: Buffer;
+    script: Buffer;
+    style: Buffer;
+}
+
+export const UI_FILES = { indexHtml: 'index.html', script: 'feedboard-ui.js', style: 'feedboard-ui.css' } as const;
 
 /**
  * The WebSub hub (lib/websub.ts) for the groups' posts feeds. At most `maxSubscribers` subscriptions over
@@ -145,6 +162,8 @@ export interface Config {
     feedComments: Record<string, SpaceConfig>;
     // The forums, by the host they are served on (a request's host picks one, see handler/forum.ts).
     forums: ForumConfig[];
+    // The forums' web interface (feedboard-ui), if configured.
+    ui?: UiConfig;
     websub: WebSubConfig;
 }
 
@@ -331,7 +350,9 @@ function parseGroup(id: string, raw: any): SpaceConfig {
 function parseFeedComments(id: string, raw: any): SpaceConfig {
     const where = `feedComments.${id}`;
     checkId(where, id, 'feedComments');
-    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'feeds']);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'feeds', 'websubToken']);
+    const websubToken = requireString(`${where}.websubToken`, raw.websubToken, true);
+    if (websubToken !== undefined && websubToken.length < 12) throw new ConfigError(`${where}.websubToken must have at least 12 characters`);
     for (const key of Object.keys(rules))
         if (!['general', 'comments', 'mentions'].includes(key))
             throw new ConfigError(`${where}.submissionRules: unknown key ${key}`);
@@ -359,6 +380,7 @@ function parseFeedComments(id: string, raw: any): SpaceConfig {
         posts: { ...GENERAL_DEFAULTS, ...general },
         comments: commentRules,
         feeds: parseFeedUrls(`${where}.feeds`, raw.feeds),
+        ...(websubToken ? { websubToken } : {}),
     };
 }
 
@@ -417,7 +439,7 @@ export function forumHost(host: string): string | undefined {
 function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig {
     if (!isPlainObject(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
-        if (!['host', 'name', 'description', 'avatar', 'homepage', 'groups'].includes(key))
+        if (!['host', 'name', 'description', 'avatar', 'homepage', 'groups', 'theme'].includes(key))
             throw new ConfigError(`${where}: unknown key ${key}`);
     const host = forumHost(requireString(`${where}.host`, raw.host)!);
     if (!host) throw new ConfigError(`${where}.host must be a host name, e.g. "forum.example.com", or "*" for all others`);
@@ -435,6 +457,8 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         avatar = { ext, contentType: IMAGE_TYPES[ext], data: readConfigFile(`${where}.avatar`, avatarFile, baseDir) };
     }
     const homepageFile = requireString(`${where}.homepage`, raw.homepage, true);
+    const themeFile = requireString(`${where}.theme`, raw.theme, true);
+    if (themeFile && path.extname(themeFile).toLowerCase() != '.css') throw new ConfigError(`${where}.theme must be a CSS file`);
     return {
         host,
         name: requireString(`${where}.name`, raw.name)!,
@@ -442,7 +466,16 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         avatar,
         homepage: homepageFile && readConfigFile(`${where}.homepage`, homepageFile, baseDir).toString('utf8'),
         groups: ids,
+        ...(themeFile ? { theme: readConfigFile(`${where}.theme`, themeFile, baseDir).toString('utf8') } : {}),
     };
+}
+
+// `ui`: the directory of a feedboard-ui build, relative to the config file.
+function parseUi(raw: any, baseDir: string): UiConfig | undefined {
+    const dir = requireString('ui', raw, true);
+    if (!dir) return undefined;
+    const read = (file: string) => readConfigFile('ui', path.join(dir, file), baseDir);
+    return { indexHtml: read(UI_FILES.indexHtml), script: read(UI_FILES.script), style: read(UI_FILES.style) };
 }
 
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
@@ -493,7 +526,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     } catch (err: any) {
         throw new ConfigError('Config is not valid JSON5: ' + err.message);
     }
-    const baseUrl = env.RSSMENTION_BASE_URL || raw.baseUrl;
+    const baseUrl = env.FEEDBOARD_BASE_URL || raw.baseUrl;
     let parsedBase: URL;
     try {
         parsedBase = new URL(baseUrl);
@@ -509,19 +542,20 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     if (raw.sendMentions !== undefined && typeof raw.sendMentions != 'boolean')
         throw new ConfigError('sendMentions must be a boolean');
     return {
-        port: Number(env.RSSMENTION_PORT) || raw.port || 3040,
+        port: Number(env.FEEDBOARD_PORT) || raw.port || 3040,
         baseUrl: baseUrl.replace(/\/+$/, ''),
-        varDir: env.RSSMENTION_VAR || raw.varDir || './var',
+        varDir: env.FEEDBOARD_VAR || raw.varDir || './var',
         sendMentions: raw.sendMentions ?? true,
         moderators: parseModerators('moderators', raw.moderators),
         groups,
         feedComments,
         forums: parseForums(raw.forum !== undefined ? fail('forum is now forums, an array of forums with a host each') : raw.forums, groups, baseDir),
+        ...(raw.ui !== undefined ? { ui: parseUi(raw.ui, baseDir) } : {}),
         websub: parseWebSub(raw.websub),
     };
 }
 
-export function loadConfig(file = process.env.RSSMENTION_CONFIG || './rssmention.json5'): Config {
+export function loadConfig(file = process.env.FEEDBOARD_CONFIG || './feedboard.json5'): Config {
     return parseConfig(readFileSync(file, 'utf8'), process.env, path.dirname(file));
 }
 

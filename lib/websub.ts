@@ -1,9 +1,12 @@
 /**
- * A WebSub hub (https://www.w3.org/TR/websub/) for the groups' posts feeds, after PUPS' (pups-feeds' websub.ts).
+ * WebSub hubs (https://www.w3.org/TR/websub/), after PUPS' (pups-feeds' websub.ts):
  *
- * - Topics are the posts feeds of the groups, JSON Feed and RSS: no archives, no comment feeds. Comment counts
+ * - /websub for the groups' posts feeds, JSON Feed and RSS: no archives, no comment feeds. Comment counts
  *   are part of the posts feed, so a new comment changes it too. While the hub is on, posts feeds name it in
  *   `hubs` (JSON Feed), `atom:link rel="hub"` (RSS) and `Link: <hub>; rel="hub", <feed>; rel="self"`.
+ * - /comments/<feed>/websub for the feeds of a feedComments entry with a `websubToken`, which are published
+ *   elsewhere and name the hub themselves. Their publisher calls /comments/<feed>/websub/publish with the
+ *   token after a change; the hub then fetches the feed from its configured URL and distributes it.
  * - Subscribing: the hub checks the request, answers `202`, and verifies the intent after the response with
  *   the GET of WebSub ("Verifying intent"). Leases are at most 10 days.
  * - Distribution: each subscriber gets the feed in a POST, signed with X-Hub-Signature if it gave a secret
@@ -13,16 +16,16 @@
  *   callback's domain, unlike a User-Agent or an address, can't be faked: the hub calls the callback, and it
  *   must echo a random challenge.
  *
- * The subscriptions are kept in $RSSMENTION_VAR/websub.json.
+ * The subscriptions are kept in $FEEDBOARD_VAR/websub.json.
  */
 import { createHmac, randomBytes } from 'crypto';
 import path from 'path';
 import { Config, getConfig, SpaceConfig } from './config';
 import { HttpError } from './exceptions';
-import { httpRequest } from './fetch';
+import { fetchFeed, httpRequest } from './fetch';
 import { log as rootLog } from './log';
 import { readJson, withGroupLock, writeJson } from './storage';
-import { FeedFormat, postsFeedUrl } from './urls';
+import { postsFeedUrl, spaceBaseUrl } from './urls';
 
 export const HUB_PATH = '/websub';
 // Subscriptions per callback host and feed.
@@ -42,10 +45,28 @@ const log = rootLog.sub('websub');
 
 export const websubDeps = {
     request: httpRequest,
+    // the feeds of feed hubs, fresh from their publisher, past caches
+    fetchFeed: (url: string) => fetchFeed(url, { 'Cache-Control': 'no-cache' }),
     now: () => Date.now(),
 };
 
+// A hub: its URL and the URLs of its topics.
+export interface Hub {
+    url: string;
+    topics: string[];
+}
+
 export const hubUrl = (config: Config) => config.baseUrl + HUB_PATH;
+
+// The hub of the groups' posts feeds.
+export const groupsHub = (config: Config): Hub => ({
+    url: hubUrl(config),
+    topics: Object.values(config.groups).flatMap(g => (['json', 'xml'] as const).map(f => postsFeedUrl(config, g, f))),
+});
+
+// The hub of the feeds of a feedComments entry, if it has a websubToken.
+export const feedHub = (config: Config, space: SpaceConfig): Hub | undefined =>
+    space.type == 'feed' && space.websubToken ? { url: spaceBaseUrl(config, space) + HUB_PATH, topics: space.feeds! } : undefined;
 
 // The Link header of a topic: the hub and the topic itself (WebSub "Discovery").
 export const hubLinks = (hub: string, topic: string) => `<${hub}>; rel="hub", <${topic}>; rel="self"`;
@@ -53,27 +74,18 @@ export const hubLinks = (hub: string, topic: string) => `<${hub}>; rel="hub", <$
 // Whether a callback host is one of the trusted domains or below one.
 export const isTrustedHost = (host: string, domains: string[]) => domains.some(d => host == d || host.endsWith('.' + d));
 
-export interface Topic {
-    group: SpaceConfig;
-    format: FeedFormat;
-}
-
-// The group and format of a posts feed URL, if `url` is one.
-export function topicOf(config: Config, url: string): Topic | undefined {
-    let href: string;
+// The topic that `url` names, normalized, if it is one of the hub's.
+export function topicOf(hub: Hub, url: string): string | undefined {
     try {
-        href = new URL(url).href;
+        const href = new URL(url).href;
+        return hub.topics.includes(href) ? href : undefined;
     } catch {
         return undefined;
     }
-    for (const group of Object.values(config.groups))
-        for (const format of ['json', 'xml'] as const)
-            if (postsFeedUrl(config, group, format) == href) return { group, format };
-    return undefined;
 }
 
 export interface Subscription {
-    // the posts feed's URL
+    // the feed's URL
     topic: string;
     callback: string;
     // the callback's host, lower-case
@@ -160,7 +172,7 @@ const field = (form: Record<string, unknown>, name: string) => typeof form[name]
  * Checks a subscription request (WebSub "Subscriber Sends Subscription Request"), a form-encoded POST, as
  * Express parsed it. Returns the intent to verify after answering `202`. Throws HubError.
  */
-export async function hubRequest(config: Config, contentType: string | undefined, form: Record<string, unknown> | undefined): Promise<Intent> {
+export async function hubRequest(config: Config, hub: Hub, contentType: string | undefined, form: Record<string, unknown> | undefined): Promise<Intent> {
     if ((contentType ?? '').split(';')[0].trim().toLowerCase() != 'application/x-www-form-urlencoded' || !form)
         throw new HubError(415, 'unsupported_type', 'Send the request form-encoded (application/x-www-form-urlencoded)');
     const mode = field(form, 'hub.mode');
@@ -169,15 +181,15 @@ export async function hubRequest(config: Config, contentType: string | undefined
     const host = callbackHost(config, callback);
     if (!host)
         throw new HubError(400, 'invalid_request', `hub.callback must be an http or https URL of another host, at most ${MAX_CALLBACK} characters, without a fragment`);
-    const topicUrl = field(form, 'hub.topic') ?? '';
-    if (!topicOf(config, topicUrl)) throw new HubError(400, 'invalid_request', 'hub.topic must be the posts feed of a group of this server');
+    const topic = topicOf(hub, field(form, 'hub.topic') ?? '');
+    if (!topic) throw new HubError(400, 'invalid_request', `hub.topic must be one of the feeds of this hub: ${hub.topics.join(', ')}`);
     const lease = field(form, 'hub.lease_seconds');
     if (lease !== undefined && !/^\d{1,10}$/.test(lease)) throw new HubError(400, 'invalid_request', 'hub.lease_seconds must be a number of seconds');
     const secret = field(form, 'hub.secret');
     if (secret !== undefined && Buffer.byteLength(secret) > MAX_SECRET_BYTES)
         throw new HubError(400, 'invalid_request', `hub.secret must be less than ${MAX_SECRET_BYTES + 1} bytes`);
     const intent: Intent = {
-        mode, topic: new URL(topicUrl).href, callback, host,
+        mode, topic, callback, host,
         lease: lease === undefined ? MAX_LEASE : Math.min(MAX_LEASE, Math.max(MIN_LEASE, Number(lease))),
         ...(mode == 'subscribe' && secret ? { secret } : {}),
     };
@@ -278,13 +290,13 @@ export async function ping(hub: string, sub: Pick<Subscription, 'topic' | 'callb
 
 /**
  * Sends a topic's new content to all its subscribers, `PING_CONCURRENCY` at a time, and removes those that
- * are gone. Returns the results in the subscribers' order.
+ * are gone. `hub` is the hub's URL. Returns the results in the subscribers' order.
  */
-export async function distribute(config: Config, topic: string, body: string, contentType: string): Promise<PingResult[]> {
+export async function distribute(hub: string, topic: string, body: string, contentType: string): Promise<PingResult[]> {
     const subs = await subscriptions(topic);
     const results: PingResult[] = [];
     for (let i = 0; i < subs.length; i += PING_CONCURRENCY)
-        results.push(...await Promise.all(subs.slice(i, i + PING_CONCURRENCY).map(s => ping(hubUrl(config), s, body, contentType))));
+        results.push(...await Promise.all(subs.slice(i, i + PING_CONCURRENCY).map(s => ping(hub, s, body, contentType))));
     const gone = subs.filter((_s, i) => results[i] == 'gone');
     if (gone.length) await changeSubscriptions(all => all.filter(s => !gone.some(g => g.topic == s.topic && g.callback == s.callback)));
     if (subs.length)

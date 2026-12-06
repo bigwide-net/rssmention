@@ -10,7 +10,7 @@ describe('parseConfig()', () => {
     it('parses the example from the spec (JSON5 with comments)', () => {
         const config = parseConfig(`{
             port: 80,
-            baseUrl: 'https://rssmention.twowavesandadot.blog',
+            baseUrl: 'https://feedboard.twowavesandadot.blog',
             groups: {
                 twowaves: { // this is the group id in URLs
                     name: "Two Waves RSS Discussion",
@@ -123,7 +123,7 @@ describe('parseConfig()', () => {
     });
 
     it('lets environment variables override', () => {
-        const config = parseConfig(minimal(), { RSSMENTION_VAR: '/data', RSSMENTION_PORT: '9000', RSSMENTION_BASE_URL: 'https://other.example' });
+        const config = parseConfig(minimal(), { FEEDBOARD_VAR: '/data', FEEDBOARD_PORT: '9000', FEEDBOARD_BASE_URL: 'https://other.example' });
         expect(config).toMatchObject({ varDir: '/data', port: 9000, baseUrl: 'https://other.example' });
     });
 

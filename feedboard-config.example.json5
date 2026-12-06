@@ -1,8 +1,8 @@
-// Copy to rssmention.json5 (or point RSSMENTION_CONFIG at it).
+// Copy to feedboard.json5 (or point FEEDBOARD_CONFIG at it).
 {
-    port: 3040,                                   // RSSMENTION_PORT overrides
-    baseUrl: "https://rssmention.twowavesandadot.blog", // public URL of this service; RSSMENTION_BASE_URL overrides
-    // varDir: "./var",                           // RSSMENTION_VAR overrides
+    port: 3040,                                   // FEEDBOARD_PORT overrides
+    baseUrl: "https://feedboard.twowavesandadot.blog", // public URL of this service; FEEDBOARD_BASE_URL overrides
+    // varDir: "./var",                           // FEEDBOARD_VAR overrides
     // sendMentions: true,                        // send RFC-11 mentions for republished posts and comments
     moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (RFC-10 identities: domains)
     // websub: {                                  // the WebSub hub of the posts feeds, at /websub (false: none)
@@ -59,7 +59,7 @@
         twowaves: { // this is the group id in URLs
             name: "Two Waves RSS Discussion", // feed name
             topic: "Discussions about RSS, podcasts, open social networks and similar technology",
-            socialSpec: "twowavesandadot.blog", // for source:account @service='socialspec' in RSS
+            socialSpec: "discuss.twowavesandadot.blog", // for source:account @service='socialspec' in RSS
             moderation: {
                 criteria: "Posts must be about RSS, feeds, podcasts or open social networks.", // added to the general rules
             },
@@ -68,11 +68,13 @@
         announcements: {
             name: "Two Waves Announcements",
             topic: "News about Two Waves and a Dot",
-            socialSpec: "twowavesandadot.blog",
+            socialSpec: "discuss.twowavesandadot.blog",
             moderation: { mode: "auto", review: false }, // a quiet group: comments are published at once, nobody reviews them
             submissionRules: { posts: false }, // posts are created by the admin only
         },
     },
+
+    // ui: "feedboard-ui/dist", // optional: serve the web interface (a build of feedboard-ui, relative to this file) on the forums' hosts
 
     forums: [ // optional: groups as the boards of forums, each on a host of its own, described in its /.well-known/host-meta.json
         {
@@ -81,6 +83,7 @@
             description: "Discussions about RSS, podcasts and open social networks", // optional
             // avatar: "forum/avatar.png", // optional, relative to this file: served at /icon.png. Square, >= 400x400 pixels
             // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
+            // theme: "feedboard-ui/themes/paper.css", // optional, with ui: the web interface's theme, relative to this file
             groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
         },
     ],
@@ -101,6 +104,8 @@
             name: "Tim's Blog", // used in the titles of the comment feeds
             // topic: "...", // optional description, also given to the moderation model; default: name
             feeds: ["https://tim.example.com/feed.json", "https://tim.example.com/feed.xml"], // the same feed in different formats
+            // websubToken: "another-long-random-token", // optional: a WebSub hub for these feeds at /comments/tim/websub; the
+            //                                           // publisher calls /comments/tim/websub/publish with it after changes
             socialSpec: "tim.example.com", // optional, the owner's account on the comment feeds
             tos: "https://tim.example.com/comment-tos.html",
             moderators: ["tim.example.com"],

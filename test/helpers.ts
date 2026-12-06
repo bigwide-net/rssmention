@@ -12,7 +12,7 @@ export const BLOG_JSON = 'https://blog.example/feed.json';
 // A config with the group "twowaves" and the feedComments space "blog" (feed BLOG_XML / BLOG_JSON).
 // RFC-11 mentions are not sent unless `top` sets sendMentions.
 export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}, top: any = {}): { config: Config, cleanup: () => void } {
-    const varDir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-test-'));
+    const varDir = mkdtempSync(path.join(os.tmpdir(), 'feedboard-test-'));
     const group = {
         name: 'Two Waves RSS Discussion',
         topic: 'Discussions about RSS',
@@ -35,7 +35,7 @@ export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}, to
         ...feedOverrides,
         submissionRules: { general: { minLength: 0 }, ...feedOverrides.submissionRules },
     };
-    const config = parseConfig(JSON.stringify({ baseUrl: BASE, sendMentions: false, ...top, groups: { twowaves: group }, feedComments: { blog } }), { RSSMENTION_VAR: varDir });
+    const config = parseConfig(JSON.stringify({ baseUrl: BASE, sendMentions: false, ...top, groups: { twowaves: group }, feedComments: { blog } }), { FEEDBOARD_VAR: varDir });
     setConfig(config);
     return { config, cleanup: () => rmSync(varDir, { recursive: true, force: true }) };
 }

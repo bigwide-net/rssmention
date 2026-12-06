@@ -1,4 +1,4 @@
-// Parses submitted RSS 2.0 and JSON feeds into a normalized form. Only the fields rssmention needs
+// Parses submitted RSS 2.0 and JSON feeds into a normalized form. Only the fields feedboard needs
 // are extracted: the source namespace (RSS) and RFC-1 `_source` (JSON) supply Markdown, accounts and
 // inReplyTo; RFC-4 `commenting` the item's flags; RFC-13 `_archive` the links between archives.
 import { XMLParser } from 'fast-xml-parser';

@@ -147,10 +147,10 @@ describe('log', () => {
         const spy = jest.spyOn(console, 'log').mockImplementation(() => {});
         setLogSilent(false);
         try {
-            createLog('t').info('Accepted {0}', 'https://a.example/\n[rssmention] FAKE');
+            createLog('t').info('Accepted {0}', 'https://a.example/\n[feedboard] FAKE');
             createLog('t').info('request', { path: `/x\n${RLO}` });
             const lines = spy.mock.calls.map(c => c.join(' '));
-            expect(lines).toEqual(['[t] Accepted https://a.example/\\u{a}[rssmention] FAKE', '[t] request {"path":"/x\\n\\u{202e}"}']);
+            expect(lines).toEqual(['[t] Accepted https://a.example/\\u{a}[feedboard] FAKE', '[t] request {"path":"/x\\n\\u{202e}"}']);
         } finally {
             setLogSilent(true);
             spy.mockRestore();

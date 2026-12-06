@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- feedboard-ui's probe looks for this line to find out whether the server rewrites /p/* to /index.html. Keep it. -->
+<meta name="generator" content="feedboard-ui">
+<title>Forum</title>
+<!-- Absolute paths: the same file is served for /p/... URLs. feedboard-ui must be at the domain root. -->
+<link rel="stylesheet" href="/feedboard-ui.css">
+<link rel="stylesheet" href="/theme.css">
+<script src="/feedboard-ui.js" defer></script>
+</head>
+<body data-state="loading">
+<div id="fb-app" class="fb-app">
+<p class="fb-loading">Loading…</p>
+<noscript>
+<p class="fb-noscript">This forum shows its boards and discussions with JavaScript. Without it, the boards are feeds that any feed reader can follow: they are listed in <a href="/.well-known/host-meta.json">host-meta.json</a>.</p>
+</noscript>
+</div>
+</body>
+</html>

@@ -4,5 +4,5 @@ var/
 coverage/
 .env
 *.tsbuildinfo
-rssmention.json5
+feedboard.json5
 deploy.json5

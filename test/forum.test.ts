@@ -1,6 +1,6 @@
 process.env.LIMITS_MAX_PER_IP_PER_MINUTE = '100000';
 
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import request from 'supertest';
@@ -17,7 +17,7 @@ describe('forums', () => {
     let dir: string;
 
     beforeEach(() => {
-        dir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-forum-'));
+        dir = mkdtempSync(path.join(os.tmpdir(), 'feedboard-forum-'));
         writeFileSync(path.join(dir, 'avatar.PNG'), PNG);
         writeFileSync(path.join(dir, 'index.md'), '# Welcome\n\nHello **forum**.\n');
     });
@@ -38,7 +38,7 @@ describe('forums', () => {
         });
 
         it('reads the avatars and home pages relative to the config file', () => {
-            const file = path.join(dir, 'rssmention.json5');
+            const file = path.join(dir, 'feedboard.json5');
             writeFileSync(file, config([{ host: 'f.example', name: 'F', description: 'D', avatar: 'avatar.PNG', homepage: 'index.md', groups: ['c', 'a'] }]));
             const [forum] = loadConfig(file).forums;
             expect(forum).toMatchObject({ host: 'f.example', name: 'F', description: 'D', homepage: '# Welcome\n\nHello **forum**.\n', groups: ['c', 'a'] });
@@ -151,6 +151,72 @@ describe('forums', () => {
             setConfig(parse(undefined));
             await hostMeta({ Host: 'a.example' }).expect(404);
             await request(app()).get('/index.md').set('Host', 'a.example').expect(404);
+        });
+    });
+
+    describe('web interface (ui)', () => {
+        const app = () => createApp({ happyServer: false });
+        const get = (url: string, host = 'a.example') => request(app()).get(url).set('Host', host);
+        const FORUMS = [
+            { host: 'a.example', name: 'Forum A', theme: 'themes/paper.css' },
+            { host: 'b.example', name: 'Forum B' },
+        ];
+
+        beforeEach(() => {
+            mkdirSync(path.join(dir, 'ui'));
+            mkdirSync(path.join(dir, 'themes'));
+            writeFileSync(path.join(dir, 'ui/index.html'), '<!doctype html><meta name="generator" content="feedboard-ui">');
+            writeFileSync(path.join(dir, 'ui/feedboard-ui.js'), 'console.log(1)');
+            writeFileSync(path.join(dir, 'ui/feedboard-ui.css'), 'body{}');
+            writeFileSync(path.join(dir, 'themes/paper.css'), ':root{--fb-bg:#fff}');
+        });
+
+        it('is optional, and reads the build and the themes at startup', () => {
+            expect(parse(FORUMS).ui).toBeUndefined();
+            const config = parse(FORUMS, { ui: 'ui' });
+            expect(config.ui!.script.toString()).toBe('console.log(1)');
+            expect(config.forums[0].theme).toBe(':root{--fb-bg:#fff}');
+            expect(config.forums[1].theme).toBeUndefined();
+        });
+
+        it.each([
+            [{ ui: 'missing' }, FORUMS, /ui: cannot read .*index.html/],
+            [{ ui: '' }, FORUMS, /ui must be a non-empty string/],
+            [{}, [{ host: 'a.example', name: 'A', theme: 'ui/index.html' }], /theme must be a CSS file/],
+            [{}, [{ host: 'a.example', name: 'A', theme: 'themes/none.css' }], /cannot read themes\/none.css/],
+        ])('rejects %j', (top, forums, message) => {
+            expect(() => parse(forums, top)).toThrow(message);
+        });
+
+        it('serves the page at /, /index.html and /p/*, on forum hosts only', async () => {
+            setConfig(parse(FORUMS, { ui: 'ui' }));
+            for (const url of ['/', '/index.html', '/p/board/a/post/Ab3dE5gH1k', '/p/feedboard-ui-probe']) {
+                const res = await get(url).expect(200);
+                expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
+                expect(res.headers['cache-control']).toBe('no-cache');
+                expect(res.headers['content-security-policy']).toBeUndefined();
+                expect(res.text).toMatch(/generator" content="feedboard-ui"/);
+            }
+            expect((await get('/', 'c.example').expect(200)).text).toBe('feedboard running');
+            await get('/p/board/a', 'c.example').expect(404);
+        });
+
+        it('serves the script, the styles, the forum\'s theme and the settings', async () => {
+            setConfig(parse(FORUMS, { ui: 'ui' }));
+            expect((await get('/feedboard-ui.js').expect('Content-Type', 'text/javascript; charset=utf-8')).text).toBe('console.log(1)');
+            expect((await get('/feedboard-ui.css').expect('Content-Type', 'text/css; charset=utf-8')).text).toBe('body{}');
+            expect((await get('/theme.css').expect(200)).text).toBe(':root{--fb-bg:#fff}');
+            expect((await get('/theme.css', 'b.example').expect(200)).text).toBe('');
+            expect((await get('/feedboard-ui-config.json').expect(200)).body).toEqual({ 'theme-selector': false });
+        });
+
+        it('without ui: / says that feedboard runs, the rest is not there', async () => {
+            setConfig(parse(FORUMS));
+            expect((await get('/').expect(200)).text).toBe('feedboard running');
+            await get('/index.html').expect(404);
+            await get('/p/board/a').expect(404);
+            await get('/feedboard-ui.js').expect(404);
+            await get('/theme.css').expect(404);
         });
     });
 });

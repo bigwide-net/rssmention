@@ -12,5 +12,5 @@
         "incremental": true,
         "resolveJsonModule": true
     },
-    "exclude": ["node_modules", "dist", "jest.config.js", "test", "**/*.test.ts"]
+    "exclude": ["node_modules", "dist", "jest.config.js", "test", "**/*.test.ts", "feedboard-ui"]
 }

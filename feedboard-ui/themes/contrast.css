@@ -1,0 +1,40 @@
+/* feedboard-ui theme "contrast": black and white, underlined links, thick focus rings and larger type.
+   Follows the system's dark mode with white on black. */
+:root:root {
+    --fb-bg: #ffffff;
+    --fb-surface: #ffffff;
+    --fb-text: #000000;
+    --fb-text-2: #000000;
+    --fb-muted: #333333;
+    --fb-line: #000000;
+    --fb-line-soft: #000000;
+    --fb-thread: #000000;
+    --fb-tint: #f0f0f0;
+    --fb-accent: #000000;
+    --fb-on-accent: #ffffff;
+    --fb-link: #0000c8;
+    --fb-font-size: 19px;
+    --fb-comment-size: 17px;
+    --fb-radius: 0;
+    color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+    :root:root:not([data-theme="light"]) {
+        --fb-bg: #000000; --fb-surface: #000000; --fb-text: #ffffff; --fb-text-2: #ffffff; --fb-muted: #d0d0d0;
+        --fb-line: #ffffff; --fb-line-soft: #ffffff; --fb-thread: #ffffff; --fb-tint: #1a1a1a;
+        --fb-accent: #ffff00; --fb-on-accent: #000000; --fb-link: #ffff00;
+        color-scheme: dark;
+    }
+}
+body { font-size: 17px; }
+a { text-decoration: underline; text-underline-offset: 2px; }
+a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible { outline: 4px solid var(--fb-accent); outline-offset: 3px; }
+.fb-header, .fb-tabs, .fb-threads, .fb-board-cards, .fb-homepage, .fb-page, .fb-notfound, .fb-post, .fb-comments > .fb-comment, .fb-btn, .fb-pager-link, .fb-reply-panel { border-width: 2px; }
+.fb-tab { color: var(--fb-text); text-decoration: none; font-size: 16px; }
+.fb-tab[aria-current="page"] { border-bottom-width: 4px; text-decoration: underline; }
+.fb-thread-title a, .fb-board-card-title a { color: var(--fb-link); }
+.fb-thread-meta, .fb-comment-meta, .fb-action, .fb-count-label, .fb-kicker, .fb-section-title { color: var(--fb-text); font-size: 15px; }
+.fb-action { text-decoration: underline; }
+.fb-replies { border-left-width: 3px; }
+.fb-collapse { border-color: var(--fb-text); color: var(--fb-text); width: 22px; height: 22px; }
+.fb-thread-excerpt { color: var(--fb-text); }

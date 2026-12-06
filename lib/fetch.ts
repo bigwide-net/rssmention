@@ -18,8 +18,8 @@ export interface FetchResult {
 
 export class FetchError extends Error {}
 
-// RSSMENTION_ALLOW_PRIVATE_TARGETS=true allows private addresses (local development and tests).
-const allowPrivate = () => process.env.RSSMENTION_ALLOW_PRIVATE_TARGETS == 'true';
+// FEEDBOARD_ALLOW_PRIVATE_TARGETS=true allows private addresses (local development and tests).
+const allowPrivate = () => process.env.FEEDBOARD_ALLOW_PRIVATE_TARGETS == 'true';
 
 // Checks a URL for use as webmention source. Returns an error message, or undefined if acceptable.
 export function checkSourceUrl(source: string): string | undefined {
@@ -53,7 +53,7 @@ export interface HttpResponse {
     headers: http.IncomingHttpHeaders;
 }
 
-const USER_AGENT = 'rssmention/1.0 (+https://rssmention.bigwide.net/)';
+const USER_AGENT = 'feedboard/1.0 (+https://rssmention.bigwide.net/)';
 
 /**
  * One HTTP request without following redirects, to a public address only (unless private targets are
@@ -102,7 +102,7 @@ export function httpRequest(url: URL, options: HttpRequestOptions = {}): Promise
 
 const FEED_ACCEPT = 'application/rss+xml, application/feed+json, application/json, application/xml, text/xml, */*;q=0.1';
 
-export async function fetchFeed(source: string): Promise<FetchResult> {
+export async function fetchFeed(source: string, headers: Record<string, string> = {}): Promise<FetchResult> {
     let url = new URL(source);
     url.hash = '';
     for (let redirects = 0; ; redirects++) {
@@ -110,7 +110,7 @@ export async function fetchFeed(source: string): Promise<FetchResult> {
         if (problem) throw new FetchError(problem);
         let res;
         try {
-            res = await httpRequest(url, { headers: { Accept: FEED_ACCEPT } });
+            res = await httpRequest(url, { headers: { Accept: FEED_ACCEPT, ...headers } });
         } catch (err: any) {
             throw err instanceof FetchError ? err : new FetchError(`Could not fetch ${url.href}: ${err.message}`);
         }

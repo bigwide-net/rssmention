@@ -1,8 +1,8 @@
-// Copy to rssmention.json5 (or point RSSMENTION_CONFIG at it).
+// Copy to feedboard.json5 (or point FEEDBOARD_CONFIG at it).
 {
-    port: 3040,                                   // RSSMENTION_PORT overrides
-    baseUrl: "https://discuss.twowavesandadot.blog", // public URL of this service; RSSMENTION_BASE_URL overrides
-    // varDir: "./var",                           // RSSMENTION_VAR overrides
+    port: 3040,                                   // FEEDBOARD_PORT overrides
+    baseUrl: "https://discuss.twowavesandadot.blog", // public URL of this service; FEEDBOARD_BASE_URL overrides
+    // varDir: "./var",                           // FEEDBOARD_VAR overrides
     // sendMentions: true,                        // send RFC-11 mentions for republished posts and comments
     moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (RFC-10 identities: domains)
 
@@ -58,27 +58,28 @@
         twowaves: { // this is the group id in URLs
             name: "Two Waves RSS Discussion", // feed name
             topic: "Discussions about RSS, podcasts, open social networks and similar technology",
-            socialSpec: "twowavesandadot.blog", // for source:account @service='socialspec' in RSS
+            socialSpec: "discuss.twowavesandadot.blog", // for source:account @service='socialspec' in RSS
             moderation: {
                 criteria: "Posts must be about RSS, feeds, podcasts or open social networks.", // added to the general rules
             },
-            moderators: ["timjansen.id", "tjansen.de"], // may read /groups/twowaves/queue.json and approve or reject
+            moderators: ["timjansen.id"], // may read /groups/twowaves/queue.json and approve or reject
         },
         sandbox: {
             name: "Two Waves Sandbox", // feed name
             topic: "For testing your client",
-            socialSpec: "twowavesandadot.blog", // for source:account @service='socialspec' in RSS
+            socialSpec: "discuss.twowavesandadot.blog", // for source:account @service='socialspec' in RSS
             moderation: {
                 criteria: "Anything goes, but stay legal and respectful.",
             },
-            moderators: ["timjansen.id", "tjansen.de"], // may read /groups/twowaves/queue.json and approve or reject
+            moderators: ["timjansen.id"], // may read /groups/twowaves/queue.json and approve or reject
         },
         announcements: {
             name: "Two Waves Announcements",
             topic: "News about this site",
-            socialSpec: "twowavesandadot.blog",
+            socialSpec: "discuss.twowavesandadot.blog",
             moderation: { mode: "auto", review: false }, // a quiet group: comments are published at once, nobody reviews them
             submissionRules: { posts: false }, // posts are created by the admin only
+            moderators: ["timjansen.id"], // may read /groups/twowaves/queue.json and approve or reject
         },
     },
 
@@ -94,5 +95,15 @@
     ],
 
     feedComments: {
+        twowaves: { // the feed id in URLs: /comments/twowaves/
+            name: "Two Waves and a Dot", // used in the titles of the comment feeds
+            topic: "feeds (RSS etc), podcasts, social networks, similar technology", // optional description, also given to the moderation model; default: name
+            feeds: ["https://twowavesandadot.blog/feed.json", "https://twowavesandadot.blog/feed.xml"], // the same feed in different formats
+            adminToken: "an0ther-long-rrrrndm-token", // optional: a WebSub hub for these feeds at /comments/tim/websub; the
+            websubToken: "another-long-rrrrndm-token", // optional: a WebSub hub for these feeds at /comments/tim/websub; the
+            socialSpec: "twowavesandadot.blog", // optional, the owner's account on the comment feeds
+            tos: "https://twowavesandadot.blog/comment-tos.md",
+            moderators: ["twowavesandadot.blog"],
+        },
     },
 }

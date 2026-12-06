@@ -1,4 +1,4 @@
-// File-based storage. All data of a space lives in $RSSMENTION_VAR/<space path>, i.e. groups/<group>
+// File-based storage. All data of a space lives in $FEEDBOARD_VAR/<space path>, i.e. groups/<group>
 // for groups and comments/<feed> for feedComments. Storage functions take the space path.
 //
 //   group-{failed,published}.json                  the latest 50 items, newest first
@@ -58,7 +58,7 @@ export interface ItemInternal {
     index?: number;
 }
 
-// A JSON Feed item plus rssmention's internal data in _rssmention (removed before serving).
+// A JSON Feed item plus feedboard's internal data in _rssmention (removed before serving).
 export interface StoredItem {
     id: string;
     url?: string;

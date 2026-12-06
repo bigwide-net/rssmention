@@ -1,11 +1,12 @@
-# rssmention
+# feedboard
 
-A [Webmention](https://www.w3.org/TR/webmention/) receiver for RSS and JSON Feed. It hosts comments and
-mentions for blogs and other feeds, and Subreddit- and Facebook-Groups-like discussion groups. Users post and
-comment by publishing an item in their own feed (RSS or JSON Feed) and sending a webmention. The
-protocol is described in [RFC-4: Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md)
+A server for discussion boards and feed comments, using *rssmention*: RSS or JSON Feed plus
+[Webmention](https://www.w3.org/TR/webmention/). It hosts comments and mentions for blogs and other feeds,
+and Subreddit- and Facebook-Groups-like discussion groups. Users post and comment by publishing an item in
+their own feed (RSS or JSON Feed) and sending a webmention. rssmention, the mechanism, is not specific to
+feedboard: PUPS servers implement it too. It is described in [RFC-4: Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md)
 and [RFC-5: Comment HTML and Markdown](https://github.com/bigwide-net/RFCs/blob/main/RFC-5-Comment-HTML.md).
-rssmention tells the people that the posts and comments it republishes answer or name, with
+feedboard tells the people that the posts and comments it republishes answer or name, with
 [RFC-11: Mentions](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md). It archives the
 posts of its groups, and finds posts in the archives of other feeds, with
 [RFC-13: JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md)
@@ -19,7 +20,7 @@ Its [WebSub](https://www.w3.org/TR/websub/) hub tells subscribed readers of new 
 
 ```
 npm install
-cp rssmention.example.json5 rssmention.json5   # edit baseUrl, groups / feedComments, adminToken
+cp feedboard.example.json5 feedboard.json5   # edit baseUrl, groups / feedComments, adminToken
 cp .env.example .env
 npm start
 npm test
@@ -27,18 +28,18 @@ npm test
 
 | Variable | Meaning |
 |---|---|
-| `RSSMENTION_CONFIG` | config file (default `./rssmention.json5`) |
-| `RSSMENTION_VAR` | data directory (default `./var`) |
-| `RSSMENTION_PORT`, `RSSMENTION_BASE_URL` | override `port` and `baseUrl` from the config |
+| `FEEDBOARD_CONFIG` | config file (default `./feedboard.json5`) |
+| `FEEDBOARD_VAR` | data directory (default `./var`) |
+| `FEEDBOARD_PORT`, `FEEDBOARD_BASE_URL` | override `port` and `baseUrl` from the config |
 | `OPENROUTER_API_KEY` | API key for the moderation model (`moderation.mode: "ai"`) |
 | `OPENROUTER_URL` | another OpenAI-compatible chat completions endpoint (default `https://openrouter.ai/api/v1/chat/completions`) |
-| `RSSMENTION_ALLOW_PRIVATE_TARGETS` | `true` allows fetching sources on private addresses (development only) |
+| `FEEDBOARD_ALLOW_PRIVATE_TARGETS` | `true` allows fetching sources on private addresses (development only) |
 | `LIMITS_*` | rate limits, see `lib/limits.middleware.ts` |
 | `HAPPY_SECRET` | secret for the `/happy` health endpoints |
 
 ### Deploying
 
-`bin/rssmention-control.sh install` builds rssmention, checks the config and installs it as a systemd
+`bin/feedboard-control.sh install` builds feedboard, checks the config and installs it as a systemd
 service on a server over SSH. Copy `deploy.example.json5` to `deploy.json5` and fill in the
 host, directories, config file and secret files. The forums' avatars and home pages are uploaded with the
 config; they must be below its directory. `restart`, `status` and `logs` control the running
@@ -54,8 +55,8 @@ The config has two kinds of targets:
   in an [archive](#archives) forever.
 - **Comments for a feed** (`feedComments`): the posts live in a feed published elsewhere, for example a
   existing blog.
-  rssmention hosts the replies to its posts. `feeds` lists the feed's URLs, e.g. its RSS and its JSON
-  version; all of them count as the same feed. Replies target `<feed URL>#<post guid>`. rssmention
+  feedboard hosts the replies to its posts. `feeds` lists the feed's URLs, e.g. its RSS and its JSON
+  version; all of them count as the same feed. Replies target `<feed URL>#<post guid>`. feedboard
   fetches the feed to check that the post exists and that it does not have `allowComments: false`
   (`rm:commenting`, `_commenting`). It follows the feed's pagination and archives to find older posts:
   `next_url` and RFC-13's `_archive.archive_url` in JSON Feed, `<atom:link rel="next">` and RFC 5005's
@@ -89,7 +90,7 @@ The endpoint decides what a submission is. A reply sent as a comment that breaks
 rejected, even if it would be a valid mention. A source stays at the endpoint it was first sent to:
 sending it to the other one is rejected with `400`.
 
-To use rssmention for the comments of a feed, the feed's publisher:
+To use feedboard for the comments of a feed, the feed's publisher:
 
 1. copies the `submissions` element from `/comments/<feed>/submissions.(json|xml)` into the feed. Its
    `url` is the comment endpoint. If the feed accepts mentions, it also adds
@@ -97,16 +98,18 @@ To use rssmention for the comments of a feed, the feed's publisher:
    webmention link of its pages), so that generic webmention senders find the mention endpoint;
 2. links the replies of each post in `source:comments` (JSON: `_source.comments.feedUrl`) as
    `/comments/<feed>/post/<post guid>.(json|xml)`, with the guid percent-encoded. The URL can be built
-   without asking rssmention; the feed is empty before the first reply;
-3. optionally closes posts with `allowComments: false` (`rm:commenting`, `_commenting`).
+   without asking feedboard; the feed is empty before the first reply;
+3. optionally closes posts with `allowComments: false` (`rm:commenting`, `_commenting`);
+4. optionally uses feedboard as the feed's [WebSub hub](#websub): with a `websubToken` in the entry, it
+   names `/comments/<feed>/websub` in the feed and calls `/comments/<feed>/websub/publish` after changes.
 
-rssmention republishes comments in full (`republish: "full"`) and mentions as a link (`republish: "link"`
+feedboard republishes comments in full (`republish: "full"`) and mentions as a link (`republish: "link"`
 in the mentions policy). RFC-4 also defines `summary` (an abstract with a link) and `no` (submissions go
-to the owner only), but rssmention doesn't implement them.
+to the owner only), but feedboard doesn't implement them.
 
 ## Forums
 
-With `forums` in the config, rssmention presents groups as the boards of forums, each on a host of its own:
+With `forums` in the config, feedboard presents groups as the boards of forums, each on a host of its own:
 
 ```json5
 forums: [
@@ -124,7 +127,7 @@ forums: [
 Each forum's host must reach this service, e.g. as another hostname of the same reverse proxy or Cloudflare
 tunnel. A request's host picks the forum. `host: "*"` answers all hosts no other forum has, e.g.
 `localhost` when testing. A group may be on several forums. The files are relative to the config file, and
-are read at startup. On each forum's host, rssmention serves:
+are read at startup. On each forum's host, feedboard serves:
 
 - `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
   in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#site-properties)
@@ -137,10 +140,30 @@ are read at startup. On each forum's host, rssmention serves:
 - `/index.md`: the home page, if configured.
 - `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
 
-The feeds stay at `baseUrl`; only these files are on the forum's host. rssmention has no web interface yet:
-a client that reads `host-meta.json`, such as webpup, shows the forum.
+The feeds stay at `baseUrl`; only these files are on the forum's host.
 
-**The request's host.** Behind Cloudflare (requests with a `CF-Ray` header), rssmention uses the `Host`
+**The web interface.** [feedboard-ui](feedboard-ui/README.md), in `feedboard-ui/`, is a single-page website
+that shows a forum from its `host-meta.json`: the boards, their posts and archives, and each post's comment
+tree, with the addresses to reply to. With `ui` in the config, feedboard serves it on every forum's host:
+
+```json5
+ui: "feedboard-ui/dist", // a build of feedboard-ui (cd feedboard-ui && npm run build), relative to the config file
+forums: [
+    { host: "forum.twowavesandadot.blog", name: "Two Waves Forum", theme: "feedboard-ui/themes/paper.css" },
+],
+```
+
+- `/`, `/index.html` and `/p/*`: the page (`/p/*` are its URLs, e.g. `/p/board/twowaves/post/<guid>`).
+- `/feedboard-ui.js`, `/feedboard-ui.css`: its script and styles.
+- `/theme.css`: the forum's `theme`, a CSS file relative to the config (empty without one). feedboard-ui
+  comes with themes in `feedboard-ui/themes/`, see its [README](feedboard-ui/themes/README.md).
+- `/feedboard-ui-config.json`: its settings (no theme selector).
+
+The files are read at startup. `bin/feedboard-control.sh install` builds feedboard-ui if `ui` is this
+repository's `feedboard-ui/dist`, and uploads it and the themes with the config. Without `ui`, any client
+that reads `host-meta.json`, such as webpup, shows the forum.
+
+**The request's host.** Behind Cloudflare (requests with a `CF-Ray` header), feedboard uses the `Host`
 header, which Cloudflare passes on from the visitor, and the scheme of `CF-Visitor`. It ignores
 `X-Forwarded-Host` there: a visitor could send one, and Cloudflare would then cache one forum's files under
 another's address. So don't let Cloudflare override the `Host` header (an Origin Rule). Behind other reverse
@@ -155,7 +178,7 @@ proxies, `X-Forwarded-Host` and `X-Forwarded-Proto` count, else `Host` and the c
   },
   "links": [
     { "rel": "https://bigwide.net/ns/feed", "type": "application/feed+json",
-      "href": "https://rssmention.twowavesandadot.blog/groups/twowaves/posts.json", "titles": { "default": "Two Waves RSS Discussion" } },
+      "href": "https://feedboard.twowavesandadot.blog/groups/twowaves/posts.json", "titles": { "default": "Two Waves RSS Discussion" } },
     …
     { "rel": "https://bigwide.net/ns/webpup-pages", "type": "text/markdown", "href": "https://forum.twowavesandadot.blog/index.md",
       "properties": { "https://bigwide.net/ns/webpup-homepage": "true" } }
@@ -165,7 +188,7 @@ proxies, `X-Forwarded-Host` and `X-Forwarded-Proto` count, else `Host` and the c
 
 ## Moderation
 
-Each group and feed has its own `moderation` (see `rssmention.example.json5`). It applies to posts,
+Each group and feed has its own `moderation` (see `feedboard.example.json5`). It applies to posts,
 comments and mentions alike:
 
 - `mode: "auto"` (the default): everything that passes the rules is published at once. No AI is involved.
@@ -188,8 +211,8 @@ replaces the entry; deleting the item drops it.
 A waiting submission has the RFC-4 status `pending`. A moderator's approval publishes it (status
 `success`, and RFC-11 mentions are sent then); a rejection makes it fail with `moderation-rejected` and
 the moderator's reason, if any. Rejected submissions go to the failed logs. Re-sending a waiting source
-replaces the waiting version; if the source is gone (404/410, or the item is no longer in the feed), it is
-withdrawn (status `deleted`). An edit of a published item (with `allowEdit`) is moderated like a new
+replaces the waiting version; if the source answers 410, or the item is no longer in the feed, it is
+withdrawn (status `deleted`). A 404 or any other error leaves it waiting. An edit of a published item (with `allowEdit`) is moderated like a new
 submission; the published version stays until the edit is approved. A change of nothing but
 `notifyReplies` is never moderated. A version that is published (auto-approved) while an earlier one waits
 replaces it. Deleting a post also removes the waiting replies to it. A queue holds at most 500 entries, and
@@ -225,7 +248,7 @@ without rejecting the submission.
 
 ## Mentions sent (RFC-11)
 
-rssmention publishes the posts and comments it republishes, so it notifies the people they answer or
+feedboard publishes the posts and comments it republishes, so it notifies the people they answer or
 name, with an [RFC-11](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md) webmention to the
 endpoint that their domain names in `https://<host>/.well-known/host-meta.json` (link relation
 `https://bigwide.net/ns/mention`). The authors of submissions don't send them.
@@ -233,12 +256,12 @@ endpoint that their domain names in `https://<host>/.well-known/host-meta.json` 
 - **Replies**: the author of the answered post or comment, i.e. its socialspec account, gets a reply
   mention with the answered item as `target`, unless that item has `notifyReplies: false`. For a post of
   a feed hosted elsewhere, that is the post's own account; if it has none, the feed's account, or, since a
-  feed that uses rssmention announces `submissions`, the `socialSpec` of its `feedComments` entry.
+  feed that uses feedboard announces `submissions`, the `socialSpec` of its `feedComments` entry.
 - **Handles**: every `@host` handle in the title or text gets a mention by name, with `https://<host>/` as
   `target`. Text in `code` and `pre` doesn't count, nor do e-mail and fediverse addresses.
 - Never the item's own author, each domain once, and at most 20 per item. The `source` is the
   republished item: its feed's JSON URL plus `#guid`, for a group post its archive plus `#guid`.
-- Each account is notified at most once per item, so that rssmention can't be used to send mentions
+- Each account is notified at most once per item, so that feedboard can't be used to send mentions
   repeatedly. An edit (also by the admin) notifies only accounts the item hasn't notified before, and the
   limit of 20 counts all versions together. Deletes notify no one.
 - Mentions are sent after publishing (for submissions that waited in the moderation queue: after the
@@ -248,14 +271,28 @@ endpoint that their domain names in `https://<host>/.well-known/host-meta.json` 
 
 ## WebSub
 
-rssmention is a [WebSub](https://www.w3.org/TR/websub/) hub for the groups' posts feeds, like PUPS' hub, so
-readers learn of new posts and comments at once instead of polling. Its endpoint is `<baseUrl>/websub`.
+feedboard is a [WebSub](https://www.w3.org/TR/websub/) hub, like PUPS' hub, so readers learn of new posts
+and comments at once instead of polling. It has a hub for the groups, and one for each feed of
+`feedComments` whose publisher wants it:
 
-- **Topics** are the posts feeds, `/groups/<group>/posts.json` and `posts.xml`: not the archives, not the
-  comment feeds. A new comment changes its post's comment count, and so the posts feed. Posts feeds name
-  the hub in `hubs` (JSON Feed), `<atom:link rel="hub">` (RSS) and the header
-  `Link: <hub>; rel="hub", <feed>; rel="self"`.
-- **Subscribing**: a form-encoded `POST /websub` with `hub.mode` (`subscribe` or `unsubscribe`),
+- **Groups**: `<baseUrl>/websub`. Its topics are the posts feeds, `/groups/<group>/posts.json` and
+  `posts.xml`: not the archives, not the comment feeds. A new comment changes its post's comment count, and
+  so the posts feed. Posts feeds name the hub in `hubs` (JSON Feed), `<atom:link rel="hub">` (RSS) and the
+  header `Link: <hub>; rel="hub", <feed>; rel="self"`.
+- **Feeds published elsewhere**: `<baseUrl>/comments/<feed>/websub`, if the `feedComments` entry has a
+  `websubToken` (at least 12 characters). Its topics are the entry's `feeds`. The feed names the hub
+  itself, e.g. `"hubs": [{ "type": "WebSub", "url": "https://rm.example/comments/<feed>/websub" }]` in JSON
+  Feed and `<atom:link rel="hub" href="https://rm.example/comments/<feed>/websub"/>` in RSS (with
+  `<atom:link rel="self">`). After a change, the publisher calls
+  `POST /comments/<feed>/websub/publish` with `Authorization: Bearer <websubToken>`, optionally naming
+  the changed feed as `hub.url` (form-encoded, as in `hub.mode=publish&hub.url=…`) or `url` (JSON); without,
+  all of the entry's feeds. The hub answers `202` and fetches the feeds that have subscribers from their
+  configured URLs, with `Cache-Control: no-cache`, so a caller can't hand it content of its own:
+
+  ```sh
+  curl -X POST -H "Authorization: Bearer $TOKEN" https://rm.example/comments/tim/websub/publish
+  ```
+- **Subscribing**: a form-encoded `POST` to the hub with `hub.mode` (`subscribe` or `unsubscribe`),
   `hub.topic`, `hub.callback`, and optionally `hub.lease_seconds` and `hub.secret`. The hub answers `202`
   and then verifies the intent at the callback, which must echo `hub.challenge`. Leases are from one hour
   to 10 days, 10 days by default. Callbacks must be http(s) URLs of another host, reached only at public
@@ -297,6 +334,8 @@ Feed comments, below `/comments/<feed>`:
 | `GET /comment/<comment>.(json\|xml)` | direct replies to a comment |
 | `POST /comment` | webmention endpoint for comments (`source`, `target`; form-encoded or JSON) |
 | `POST /mention` | webmention endpoint for mentions, if the feed accepts them |
+| `POST /websub` | the feed's [WebSub hub](#websub), if the entry has a `websubToken` |
+| `POST /websub/publish` | the publisher says that the feed changed (`Authorization: Bearer <websubToken>`, optional `hub.url`) |
 
 Both:
 
@@ -310,7 +349,7 @@ Both:
 `GET /queue.json`, directly below `baseUrl`, is the [combined queue](#moderation) of all groups and feeds
 that the reader moderates.
 
-`POST /websub`, directly below `baseUrl`, is the [WebSub hub](#websub) of the posts feeds.
+`POST /websub`, directly below `baseUrl`, is the [WebSub hub](#websub) of the groups' posts feeds.
 
 On a [forum](#forums)'s host, `GET /.well-known/host-meta.json`, `GET /index.md` and `GET /icon.<ext>` describe
 the forum.
@@ -352,16 +391,17 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
   escaped.
 - A submitted pubDate is kept if it is within 30 minutes of the submission. Otherwise the submission
   time is used.
-- If the item is not in the source feed, rssmention follows its pagination and archives (`next_url`,
+- If the item is not in the source feed, feedboard follows its pagination and archives (`next_url`,
   RFC-13's `_archive.archive_url`, `<atom:link rel="next">`, RFC 5005's `<atom:link rel="prev-archive">`)
   on the same host, for up to 10 pages.
 - `_commenting.notifyReplies: false` (RSS: `<rm:commenting><rm:notifyReplies>false</rm:notifyReplies></rm:commenting>`)
-  says that the author doesn't want reply mentions for the item. It is republished, and rssmention sends
+  says that the author doesn't want reply mentions for the item. It is republished, and feedboard sends
   no reply mentions for replies to the item.
 - Re-sending the same source updates the item if `allowEdit` is set. If `allowDelete` is set and the
-  feed answers 404/410, or the item is no longer in the feed or its pages, the item is deleted. If
-  rssmention gives up before the last page, the item is not deleted. Mentions can always be updated and
-  deleted.
+  feed answers 410, or the item is no longer in the feed or its pages, the item is deleted. A 404, or
+  any other error, deletes nothing (RFC-4: a broken site must not delete comments, and authors may remove
+  old feeds). If feedboard gives up before the last page, the item is not deleted. Mentions can always be
+  updated and deleted, and a 404 withdraws them too (RFC-11).
 - A re-sent source that changes nothing but `notifyReplies` is always accepted, even without `allowEdit`,
   and is not moderated again. Without `allowEdit`, any other change fails with `edit-not-allowed` on the
   status page.
@@ -515,7 +555,7 @@ content are kept.
 ## Feed extensions
 
 Every feed except the archives, which RFC-13 leaves to the feed file, describes the group's submission
-rules. A client can post and comment using only what the feed contains. rssmention uses three
+rules. A client can post and comment using only what the feed contains. feedboard uses three
 vocabularies:
 
 - **Source**: the [RSS `source:` namespace](http://source.scripting.com/) and its JSON Feed equivalent
@@ -531,7 +571,7 @@ vocabularies:
 
 ### JSON Feed
 
-The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.example.json5`:
+The group feed `/groups/twowaves/posts.json`, with the rules from `feedboard.example.json5`:
 
 ```json
 {
@@ -625,7 +665,7 @@ if its author asked for `notifyReplies: false`:
 |---|---|---|
 | `_submissions.url` | feed | webmention endpoint for posts and comments (`…/comment`) |
 | `_submissions.tos` | feed | terms of service, if configured |
-| `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `rssmention.example.json5`). `comments` also has `commentLimit`, the maximum number of comments per post, and `maxDepth` |
+| `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `feedboard.example.json5`). `comments` also has `commentLimit`, the maximum number of comments per post, and `maxDepth` |
 | `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `url` is the mention endpoint (`…/mention`), `republish` is always `"link"`. Not part of RFC-4 yet |
 | `_submissions.republish` | feed | always `"full"`: submissions are republished in full in this feed |
 | `_source.accounts.socialspec` | feed, item | the group's account (feed) or the verified author account (item). RFC-1 map form |
@@ -641,7 +681,7 @@ if its author asked for `notifyReplies: false`:
 | `_archive` | feed, archive, post | RFC-13, see [Archives](#archives) |
 
 When submitting, the client feed uses the same fields: `_source.inReplyTo`, `_source.markdown` and
-`_source.accounts`. rssmention also accepts the RFC-1 list form of `accounts`
+`_source.accounts`. feedboard also accepts the RFC-1 list form of `accounts`
 (`[{"service": "socialspec", "name": "@host"}]`) and `inReplyTo` as an object with `value`. A post
 can set `_commenting.allowComments: false` to start with comments disabled, and any item
 `_commenting.notifyReplies: false`.
@@ -703,7 +743,7 @@ and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) for RSS:
 - The archives are `/groups/<group>/archive/posts.<number>.(json|xml)`, numbered from `000000` for the
   oldest. Each holds 50 posts, newest first. New posts go into the newest archive; the next archive starts
   when it is full. Posts never move to another archive, so a post's address, its archive plus `#guid`,
-  never changes. rssmention uses it as `pubUrl`, in `inReplyTo` and as the `source` of RFC-11 mentions.
+  never changes. feedboard uses it as `pubUrl`, in `inReplyTo` and as the `source` of RFC-11 mentions.
   Archives change only when a post in them is edited or deleted, and are never deleted.
 - The posts feed holds copies of the newest 50 posts. In JSON, its `_archive` has `archive_url` (the
   newest archive, also in `next_url`), `archive_template` and `archive_size: 50`. In RSS,
@@ -718,7 +758,7 @@ and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) for RSS:
 ## Storage
 
 ```
-$RSSMENTION_VAR/groups/<group>/  or  $RSSMENTION_VAR/comments/<feed>/
+$FEEDBOARD_VAR/groups/<group>/  or  $FEEDBOARD_VAR/comments/<feed>/
   group-failed.json, group-published.json                             groups: latest 50, newest first
   queue.json                                                          the moderation queue: waiting submissions, entries for review
   moderation-tokens.json                                              tokens used by the model, per day
@@ -729,7 +769,7 @@ $RSSMENTION_VAR/groups/<group>/  or  $RSSMENTION_VAR/comments/<feed>/
   comments/<post>/comments-failed-<parent>.json                       latest 50 failed replies
   comments/<post>/mentions-published.json, mentions-failed.json       feeds: mentions of <post>
   sources.json                                                        source URL → guid (edits/deletes)
-$RSSMENTION_VAR/websub.json                                           WebSub subscriptions
+$FEEDBOARD_VAR/websub.json                                           WebSub subscriptions
 ```
 
 Post guids are 10 base62 characters. For posts of `feedComments`, the post guid is derived from the

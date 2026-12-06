@@ -1,21 +1,21 @@
 #!/bin/bash
-# Single-environment control script for rssmention.
+# Single-environment control script for feedboard.
 # Commands:
-#   install   build + deploy rssmention to the configured host (the one command)
+#   install   build + deploy feedboard to the configured host (the one command)
 #   restart   restart the remote service
 #   status    show the remote service status
 #   logs      tail the remote service logs
 #
 # Deployment settings live in deploy.json5 at the repo root (copy deploy.example.json5;
-# RSSMENTION_DEPLOY_CONFIG overrides the path). Relative paths in it resolve
+# FEEDBOARD_DEPLOY_CONFIG overrides the path). Relative paths in it resolve
 # against the repo root.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(dirname "$SCRIPT_DIR")"
 INFRA_DIR="$APP_DIR/infra"
-CFG="${RSSMENTION_DEPLOY_CONFIG:-$APP_DIR/deploy.json5}"
-SERVICE=rssmention
+CFG="${FEEDBOARD_DEPLOY_CONFIG:-$APP_DIR/deploy.json5}"
+SERVICE=feedboard
 
 [ -f "$CFG" ] || { echo "Missing deploy config: $CFG (copy deploy.example.json5)" >&2; exit 1; }
 
@@ -78,6 +78,16 @@ cmd_install() {
 
   echo "== Building =="
   (cd "$APP_DIR" && rm -rf dist && npx tsc)
+  # The web interface (config ui): feedboard-ui's build, made here if the config uses feedboard-ui/dist of this repository.
+  local ui
+  ui="$(node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync(process.argv[1],'utf8'));if(c.ui)console.log(c.ui)" "$app_cfg")"
+  if [ -n "$ui" ]; then
+    case "$ui" in /*|../*|*/../*) echo "ui must be a relative path below the config's directory: $ui" >&2; exit 1;; esac
+    if [ "$(cd "$(dirname "$app_cfg")" && pwd -P)/$(echo "${ui#./}" | sed "s:/*$::")" == "$(cd "$APP_DIR" && pwd -P)/feedboard-ui/dist" ]; then
+      echo "== Building feedboard-ui =="
+      (cd "$APP_DIR/feedboard-ui" && { [ -d node_modules ] || npm install; } && npm run build)
+    fi
+  fi
 
   echo "== Checking $app_cfg =="
   (cd "$APP_DIR" && node -e "require('./dist/lib/config').loadConfig(process.argv[1])" "$app_cfg")
@@ -90,44 +100,51 @@ cmd_install() {
   cp -r "$APP_DIR/dist" "$stage/dist"
   rm -f "$stage/dist/tsconfig.tsbuildinfo"
   cp "$APP_DIR/package.json" "$APP_DIR/package-lock.json" "$stage/"
-  cp "$app_cfg" "$stage/rssmention.json5"
-  # Files the config names (the forums' avatars and home pages) are relative to it; upload them next to it.
+  cp "$app_cfg" "$stage/feedboard.json5"
+  # Files the config names (the forums' avatars, home pages and themes) are relative to it; upload them next to it.
   local extra=() f
-  for f in $(node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync(process.argv[1],'utf8'));for(const f of new Set((c.forums??[]).flatMap(f=>[f.avatar,f.homepage])))if(f)console.log(f)" "$app_cfg"); do
+  for f in $(node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync(process.argv[1],'utf8'));for(const f of new Set((c.forums??[]).flatMap(f=>[f.avatar,f.homepage,f.theme])))if(f)console.log(f)" "$app_cfg"); do
     case "$f" in /*|../*|*/../*) echo "Files in the config must be relative paths below its directory: $f" >&2; exit 1;; esac
     mkdir -p "$stage/$(dirname "$f")"
     cp "$(dirname "$app_cfg")/$f" "$stage/$f"
     extra+=("$f")
   done
+  if [ -n "$ui" ]; then
+    mkdir -p "$stage/$ui"
+    for f in index.html feedboard-ui.js feedboard-ui.css; do
+      cp "$(dirname "$app_cfg")/$ui/$f" "$stage/$ui/$f"
+      extra+=("$ui/$f")
+    done
+  fi
   cp "$INFRA_DIR/scripts/remote-install.sh" "$stage/remote-install.sh"
 
   {
-    echo "RSSMENTION_CONFIG=$REMOTE_DIR/rssmention.json5"
-    echo "RSSMENTION_VAR=$DATA_DIR"
-    [ -n "$APP_PORT" ] && echo "RSSMENTION_PORT=$APP_PORT"
+    echo "FEEDBOARD_CONFIG=$REMOTE_DIR/feedboard.json5"
+    echo "FEEDBOARD_VAR=$DATA_DIR"
+    [ -n "$APP_PORT" ] && echo "FEEDBOARD_PORT=$APP_PORT"
     local key
     key="$(secret openRouterKeyFile)"; [ -n "$key" ] && echo "OPENROUTER_API_KEY=$key"
     key="$(secret happySecretFile)"; [ -n "$key" ] && echo "HAPPY_SECRET=$key"
     # Any further variables (DEBUG, LIMITS_*, OPENROUTER_URL, ...) from the env map.
     node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync('$CFG','utf8'));for(const [k,v] of Object.entries(c.env||{}))console.log(k+'='+v)"
-  } > "$stage/rssmention.env"
+  } > "$stage/feedboard.env"
 
   sed -e "s|__USER__|$SSH_USER|g" -e "s|__REMOTE_DIR__|$REMOTE_DIR|g" \
-      "$INFRA_DIR/rssmention.service.template" > "$stage/rssmention.service"
+      "$INFRA_DIR/feedboard.service.template" > "$stage/feedboard.service"
 
   echo "== Uploading to $SSH_HOST:$REMOTE_DIR =="
-  local tarball="$stage/rssmention-deploy.tar.gz"
-  tar -czf "$tarball" -C "$stage" dist package.json package-lock.json rssmention.json5 \
-      remote-install.sh rssmention.env rssmention.service ${extra[@]+"${extra[@]}"}
+  local tarball="$stage/feedboard-deploy.tar.gz"
+  tar -czf "$tarball" -C "$stage" dist package.json package-lock.json feedboard.json5 \
+      remote-install.sh feedboard.env feedboard.service ${extra[@]+"${extra[@]}"}
   ssh_sudo "mkdir -p '$REMOTE_DIR' && chown $SSH_USER '$REMOTE_DIR'"
-  $SCP "$tarball" "${SSH_USER}@${SSH_HOST}:/tmp/rssmention-deploy.tar.gz"
+  $SCP "$tarball" "${SSH_USER}@${SSH_HOST}:/tmp/feedboard-deploy.tar.gz"
 
   echo "== Installing on server =="
   # Extraction runs as the SSH user (owns $REMOTE_DIR); the install script needs root.
-  $SSH "cd '$REMOTE_DIR' && rm -rf dist && umask 077 && tar -xzf /tmp/rssmention-deploy.tar.gz -C '$REMOTE_DIR' && rm /tmp/rssmention-deploy.tar.gz && chmod 755 . dist && chmod +x remote-install.sh"
+  $SSH "cd '$REMOTE_DIR' && rm -rf dist && umask 077 && tar -xzf /tmp/feedboard-deploy.tar.gz -C '$REMOTE_DIR' && rm /tmp/feedboard-deploy.tar.gz && chmod 755 . dist && chmod +x remote-install.sh"
   ssh_sudo "cd '$REMOTE_DIR' && ./remote-install.sh '$DATA_DIR'"
 
-  echo "== Done. rssmention deployed on $SSH_HOST:${APP_PORT:-<port from config>} (put a TLS proxy in front). =="
+  echo "== Done. feedboard deployed on $SSH_HOST:${APP_PORT:-<port from config>} (put a TLS proxy in front). =="
 }
 
 case "${1:-}" in

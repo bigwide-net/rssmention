@@ -9,7 +9,7 @@ import { ConfigError, getConfig, parseConfig, TRUSTED_READERS } from '../lib/con
 import { HttpRequestOptions, HttpResponse } from '../lib/fetch';
 import { appendToLog, StoredItem, writePostMeta } from '../lib/storage';
 import { MAX_LEASE, MIN_LEASE, signature, subscriptions, websubDeps } from '../lib/websub';
-import { testConfig } from './helpers';
+import { BLOG_JSON, BLOG_XML, testConfig } from './helpers';
 
 const G = 'https://rm.example/groups/twowaves';
 const TOPIC = `${G}/posts.json`;
@@ -28,9 +28,9 @@ describe('WebSub hub', () => {
     let answer: (call: Call) => Partial<HttpResponse>;
     const originalDeps = { ...websubDeps };
 
-    function setup(top: any = {}) {
+    function setup(top: any = {}, feed: any = {}) {
         cleanup?.();
-        ({ cleanup } = testConfig({}, {}, top));
+        ({ cleanup } = testConfig({}, feed, top));
         app = createApp({ happyServer: false });
     }
 
@@ -328,6 +328,111 @@ describe('WebSub hub', () => {
             now += 3_600_000;
             await publish();
             expect(pings()).toEqual([]);
+        });
+    });
+
+    describe('hubs of feeds published elsewhere', () => {
+        const TOKEN = 'publish-token-123';
+        const FEED_HUB = 'https://rm.example/comments/blog/websub';
+        let feeds: Record<string, { status: number, body: string, contentType?: string }>;
+        let fetched: string[];
+
+        beforeEach(() => {
+            setup({}, { websubToken: TOKEN });
+            feeds = { [BLOG_JSON]: { status: 200, body: '{"version":"https://jsonfeed.org/version/1.1","items":[]}', contentType: 'application/feed+json' } };
+            fetched = [];
+            websubDeps.fetchFeed = async url => {
+                fetched.push(url);
+                return feeds[url] ?? { status: 404, body: '' };
+            };
+        });
+
+        const feedSubscribe = (callback: string, topic = BLOG_JSON) =>
+            request(app).post('/comments/blog/websub').type('form').send({ 'hub.mode': 'subscribe', 'hub.topic': topic, 'hub.callback': callback });
+        const publish = (body: Record<string, string> = {}, token = TOKEN) =>
+            request(app).post('/comments/blog/websub/publish').set('Authorization', `Bearer ${token}`).type('form').send(body);
+
+        async function feedSubscribed(callback: string, topic = BLOG_JSON) {
+            expect((await feedSubscribe(callback, topic)).status).toBe(202);
+            await websubIdle();
+        }
+
+        it('takes subscriptions to the feed\'s URLs only', async () => {
+            await feedSubscribed('https://reader.example/cb');
+            await feedSubscribed('https://reader.example/cb', BLOG_XML);
+            expect((await subscriptions()).map(s => s.topic)).toEqual([BLOG_JSON, BLOG_XML]);
+            expect(calls[0].url.searchParams.get('hub.topic')).toBe(BLOG_JSON);
+            expect((await feedSubscribe('https://reader.example/cb', TOPIC)).status).toBe(400);
+            expect((await subscribe('https://reader.example/cb', { 'hub.topic': BLOG_JSON })).status).toBe(400);
+            expect((await request(app).get('/comments/blog/websub')).status).toBe(405);
+        });
+
+        it('fetches the feed and sends it to its subscribers after the publisher\'s call', async () => {
+            await feedSubscribed('https://a.example/cb');
+            calls = [];
+            const res = await publish();
+            expect(res.status).toBe(202);
+            expect(res.body.topics).toEqual([BLOG_XML, BLOG_JSON]);
+            await websubIdle();
+            expect(fetched).toEqual([BLOG_JSON]); // the RSS feed has no subscribers
+            expect(pings()).toHaveLength(1);
+            expect(pings()[0].url.href).toBe('https://a.example/cb');
+            expect(pings()[0].options.body).toBe(feeds[BLOG_JSON].body);
+            expect(pings()[0].options.headers).toEqual({ 'Content-Type': 'application/feed+json', Link: `<${FEED_HUB}>; rel="hub", <${BLOG_JSON}>; rel="self"` });
+        });
+
+        it('sends nothing if the feed is unchanged, or can\'t be fetched', async () => {
+            await feedSubscribed('https://a.example/cb');
+            calls = [];
+            await publish();
+            await websubIdle();
+            await publish();
+            await websubIdle();
+            expect(pings()).toHaveLength(1);
+            feeds[BLOG_JSON] = { status: 500, body: 'oops' };
+            await publish();
+            await websubIdle();
+            expect(pings()).toHaveLength(1);
+            feeds[BLOG_JSON] = { status: 200, body: '{"version":"https://jsonfeed.org/version/1.1","items":[{"id":"1"}]}' };
+            await publish();
+            await websubIdle();
+            expect(pings()).toHaveLength(2);
+            expect(pings()[1].options.headers!['Content-Type']).toBe('application/feed+json; charset=utf-8');
+        });
+
+        it('takes the changed feed as hub.url or url', async () => {
+            await feedSubscribed('https://a.example/cb');
+            await feedSubscribed('https://a.example/cb', BLOG_XML);
+            feeds[BLOG_XML] = { status: 200, body: '<rss version="2.0"><channel/></rss>' };
+            expect((await publish({ 'hub.mode': 'publish', 'hub.url': BLOG_XML })).body.topics).toEqual([BLOG_XML]);
+            await websubIdle();
+            expect(fetched).toEqual([BLOG_XML]);
+            expect(pings()[0].options.headers!['Content-Type']).toBe('application/rss+xml; charset=utf-8');
+            const json = await request(app).post('/comments/blog/websub/publish').set('Authorization', `Bearer ${TOKEN}`).send({ url: BLOG_JSON });
+            expect(json.body.topics).toEqual([BLOG_JSON]);
+            const unknown = await publish({ 'hub.url': 'https://blog.example/other.xml' });
+            expect(unknown.status).toBe(400);
+            expect(unknown.body.message).toMatch(/hub.url must be one of the feeds/);
+        });
+
+        it('needs the token', async () => {
+            expect((await publish({}, 'wrong-token-1234')).status).toBe(401);
+            expect((await request(app).post('/comments/blog/websub/publish')).status).toBe(401);
+            await websubIdle();
+            expect(fetched).toEqual([]);
+        });
+
+        it('is not there without a token, or while WebSub is off', async () => {
+            setup();
+            expect((await feedSubscribe('https://reader.example/cb')).status).toBe(404);
+            expect((await publish()).status).toBe(404);
+            setup({ websub: false }, { websubToken: TOKEN });
+            expect((await feedSubscribe('https://reader.example/cb')).status).toBe(404);
+            expect((await publish()).status).toBe(404);
+        });
+
+        it('refuses short tokens', () => {
+            expect(() => setup({}, { websubToken: 'short' })).toThrow(/websubToken must have at least 12 characters/);
         });
     });
 });

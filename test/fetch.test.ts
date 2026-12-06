@@ -36,14 +36,14 @@ describe('fetchFeed()', () => {
         base = `http://localhost:${(server.address() as AddressInfo).port}`;
     });
     afterAll(() => new Promise(r => server.close(r)));
-    afterEach(() => { delete process.env.RSSMENTION_ALLOW_PRIVATE_TARGETS; });
+    afterEach(() => { delete process.env.FEEDBOARD_ALLOW_PRIVATE_TARGETS; });
 
     it('refuses private addresses by default', async () => {
         await expect(fetchFeed(`${base}/feed`)).rejects.toThrow(/forbidden address/);
     });
 
     describe('with private targets allowed', () => {
-        beforeEach(() => { process.env.RSSMENTION_ALLOW_PRIVATE_TARGETS = 'true'; });
+        beforeEach(() => { process.env.FEEDBOARD_ALLOW_PRIVATE_TARGETS = 'true'; });
 
         it('fetches without the fragment', async () => {
             expect(await fetchFeed(`${base}/feed#item`)).toMatchObject({ status: 200, body: '<rss/>' });

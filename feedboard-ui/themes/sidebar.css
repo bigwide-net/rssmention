@@ -1,0 +1,30 @@
+/* feedboard-ui theme "sidebar": on wide screens the forum's header and the boards stay in a column on the
+   left, the board or discussion on the right. Shows that a theme can change the layout, not only colors. */
+:root:root {
+    --fb-bg: #eef1f4;
+    --fb-surface: #ffffff;
+    --fb-text: #18202a;
+    --fb-text-2: #3b4653;
+    --fb-muted: #6b7684;
+    --fb-line: #d8dee5;
+    --fb-line-soft: #e8ecf0;
+    --fb-accent: #355f7d;
+    --fb-radius: 8px;
+    color-scheme: light;
+}
+@media (min-width: 960px) {
+    .fb-app {
+        max-width: 1220px; display: grid; grid-template-columns: 280px minmax(0, 1fr); grid-template-rows: auto auto 1fr;
+        column-gap: 32px; align-items: start;
+    }
+    .fb-header { grid-column: 1; grid-row: 1; border-bottom: 1px solid var(--fb-line); border-radius: var(--fb-radius); }
+    .fb-head { flex-direction: column; align-items: flex-start; gap: 12px; }
+    .fb-avatar { width: 56px; height: 56px; }
+    .fb-name { font-size: 22px; }
+    .fb-summary { font-size: 14.5px; }
+    .fb-tabs { grid-column: 1; grid-row: 2; flex-direction: column; gap: 2px; margin-top: 12px; padding: 8px; border-radius: var(--fb-radius); border-top-color: var(--fb-line); }
+    .fb-tab { padding: 8px 10px; border-bottom: 0; border-left: 3px solid transparent; border-radius: 4px; white-space: normal; }
+    .fb-tab[aria-current="page"] { border-left-color: var(--fb-accent); background: var(--fb-bg); }
+    .fb-main { grid-column: 2; grid-row: 1 / span 3; margin-top: 0; }
+    .fb-themes, .fb-footer { grid-column: 2; }
+}

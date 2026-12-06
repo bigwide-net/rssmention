@@ -12,7 +12,7 @@ export interface LogContext {
     close(): void;
 }
 
-let silent = process.env.RSSMENTION_LOG == 'silent' || process.env.JEST_WORKER_ID !== undefined;
+let silent = process.env.FEEDBOARD_LOG == 'silent' || process.env.JEST_WORKER_ID !== undefined;
 
 export function setLogSilent(value: boolean) {
     silent = value;
@@ -37,4 +37,4 @@ export function createLog(name: string): LogContext {
     };
 }
 
-export const log = createLog('rssmention');
+export const log = createLog('feedboard');
