@@ -222,12 +222,18 @@ function validateTokens(tokens: Token[], rules: SubmissionRules): Token[] | Cont
     return out;
 }
 
+// Fallback HTML (RFC-8) that submissions may carry and that is removed before republishing.
+const DROPPED_FALLBACK_CLASSES = ['without-extension-actions', 'without-extension-source-inreplyto'];
+
 /**
- * Removes the fallback HTML of RFC-9 actions (RFC-8: elements with the class `without-extension-actions`)
- * with their content. Posts and comments carry no actions: whatever a submission says about actions
- * would be misleading on this site, so it is dropped silently.
+ * Removes the fallback HTML (RFC-8) of RFC-9 actions (class `without-extension-actions`) and of
+ * inReplyTo (RFC-1, class `without-extension-source-inreplyto`) with its content.
+ * Posts and comments carry no actions: whatever a submission says about actions would be misleading on
+ * this site, so it is dropped silently. The "In reply to …" line is for readers of the author's feed
+ * without inReplyTo: here the comment sits below what it answers, and the republished item carries
+ * inReplyTo itself.
  */
-function dropActionFallbacks(tokens: Token[]): Token[] {
+function dropFallbacks(tokens: Token[]): Token[] {
     const out: Token[] = [];
     let depth = 0;
     for (const t of tokens) {
@@ -236,7 +242,7 @@ function dropActionFallbacks(tokens: Token[]): Token[] {
             else if (t.type == 'close') depth--;
             continue;
         }
-        if (t.type == 'open' && (t.attrs.class ?? '').split(/\s+/).includes('without-extension-actions')) depth = 1;
+        if (t.type == 'open' && (t.attrs.class ?? '').split(/\s+/).some(c => DROPPED_FALLBACK_CLASSES.includes(c))) depth = 1;
         else out.push(t);
     }
     return out;
@@ -338,7 +344,7 @@ export function processContent(input: ContentInput, rules: SubmissionRules, kind
 
     const tokens = tokenize(html);
     if (!Array.isArray(tokens)) return tokens;
-    const validated = validateTokens(dropActionFallbacks(tokens), rules);
+    const validated = validateTokens(dropFallbacks(tokens), rules);
     if (!Array.isArray(validated)) return validated;
     let result = collapseBreaks(validated);
     const formatFailure = checkFormatting(result);

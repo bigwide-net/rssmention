@@ -264,14 +264,18 @@ export function loadArchive(board: Board, n: number): Promise<JsonFeed | undefin
     return url ? loadFeed(url) : Promise.resolve(undefined);
 }
 
-/** The boards: the links with rel https://bigwide.net/ns/feed to JSON Feeds, on any host. RSS feeds
- *  (a type other than JSON) are left out. */
+/** A feed that visitors can read: RFC-10 `public` (no access property) or `optional`. `restricted`,
+ *  `personal` and unknown levels, e.g. the moderation queues, need an identity token that a browser hasn't. */
+const readable = (link: HostMetaLink) => [undefined, 'public', 'optional'].includes(link.properties?.[NS + 'access'] as string | undefined);
+
+/** The boards: the links with rel https://bigwide.net/ns/feed to JSON Feeds that visitors can read, on any
+ *  host. RSS feeds (a type other than JSON) are left out. */
 export function boardLinks(hm: HostMeta | undefined, origin: string, language?: string): {name: string, url: string, title?: string}[] {
     const names = new Set<string>();
     const urls = new Set<string>();
     const boards: {name: string, url: string, title?: string}[] = [];
     for (const link of Array.isArray(hm?.links) ? hm!.links : []) {
-        if (link?.rel != FEED_REL || link.type && !/json/i.test(link.type))
+        if (link?.rel != FEED_REL || link.type && !/json/i.test(link.type) || !readable(link))
             continue;
         const url = httpUrl(link.href, origin)?.replace(/#.*$/, '');
         if (!url || urls.has(url))

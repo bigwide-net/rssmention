@@ -7,7 +7,7 @@ import { formatPublishedTime } from '@lib/postviewer/src/format';
 import { renderMarkdown } from '@lib/postviewer/src/markdown';
 import { renderSimpleHtml } from '@lib/postviewer/src/simple-html';
 import { loadFeed } from './data';
-import { allowsComments, isMention, itemAuthor, itemComments, itemDate, itemId, replyTotal, str, type JsonFeedItem, type Submissions } from './jsonfeed';
+import { allowsComments, isMention, itemAuthor, itemComments, itemDate, itemId, replyTotal, str, withoutReplyFallback, type JsonFeedItem, type Submissions } from './jsonfeed';
 import { itemAddress, replyPanel, replyToggle } from './reply';
 
 /** Feeds loaded for a page's tree before the rest waits for "Show n replies". */
@@ -103,10 +103,11 @@ const textAsHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 const repliesLabel = (n: number) => n == 1 ? '1 reply' : `${n.toLocaleString()} replies`;
 
-/** The comment's body: its Markdown, else its HTML, both rendered as DOM only (untrusted). */
+/** The comment's body: its Markdown, else its HTML (without the inReplyTo fallback: the comment is below
+ *  what it answers), both rendered as DOM only (untrusted). */
 function commentBody(item: JsonFeedItem, base: string): HTMLElement {
     const markdown = str(item._source?.markdown);
-    const html = str(item.content_html) ?? (str(item.content_text) && textAsHtml(item.content_text!.trim()));
+    const html = str(withoutReplyFallback(str(item.content_html) ?? '')) ?? (str(item.content_text) && textAsHtml(item.content_text!.trim()));
     return newHtml('div', {class: 'fb-comment-body commentBody'}, markdown ? renderMarkdown(markdown, base) : html ? renderSimpleHtml(html, base) : []);
 }
 

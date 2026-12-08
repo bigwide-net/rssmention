@@ -101,7 +101,24 @@ export function parseJsonFeed(text: string): JsonFeed | undefined {
     }
 }
 
-const escapeHtml = (s: string) => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+export const escapeHtml = (s: string) => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+
+/** The class of inReplyTo's fallback HTML (RFC-1 "Fallback HTML", RFC-8): the "In reply to …" line that
+ *  replies start with, for readers without inReplyTo. */
+export const REPLY_FALLBACK_CLASS = 'without-extension-source-inreplyto';
+
+/** `html` without the elements that have the class REPLY_FALLBACK_CLASS, and their content. Every view
+ *  shows an item in its thread (a post on its board, a comment below what it answers), so it supports
+ *  inReplyTo and removes the fallback before rendering the body or deriving anything from it (RFC-8).
+ *  classList, not a selector: in the quirks mode of a parsed fragment, class selectors ignore case. */
+export function withoutReplyFallback(html: string): string {
+    if (!html.includes(REPLY_FALLBACK_CLASS))
+        return html;
+    const template = document.createElement('template'); // inert: nothing loads or runs
+    template.innerHTML = html;
+    template.content.querySelectorAll('[class]').forEach(e => e.classList.contains(REPLY_FALLBACK_CLASS) && e.remove());
+    return template.innerHTML;
+}
 
 /** content_text as HTML: paragraphs at blank lines, line breaks inside them. */
 export const textToHtml = (text: string) =>
@@ -153,11 +170,12 @@ export function itemAuthor(item: JsonFeedItem): {name?: string, url?: string, ha
     };
 }
 
-/** The body as HTML: content_html, else the Markdown of _source.markdown (RFC-1), else content_text.
- *  Relative URLs are resolved against `base`. Not sanitized: postviewer does that when it renders. */
+/** The body as HTML: content_html (without the inReplyTo fallback), else the Markdown of _source.markdown
+ *  (RFC-1), else content_text. Relative URLs are resolved against `base`. Not sanitized: postviewer does
+ *  that when it renders. */
 export function itemHtml(item: JsonFeedItem, base: string): string {
     const markdown = str(item._source?.markdown);
-    return typeof item.content_html == 'string' ? item.content_html
+    return typeof item.content_html == 'string' ? withoutReplyFallback(item.content_html)
         : markdown ? markdownToHtml(markdown, base)
         : typeof item.content_text == 'string' ? textToHtml(item.content_text) : '';
 }
@@ -219,7 +237,7 @@ export function itemText(item: JsonFeedItem): string {
     if (typeof item.content_html != 'string' && markdown)
         return markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#>*_`~|]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (typeof item.content_html == 'string') {
-        const doc = new DOMParser().parseFromString(item.content_html, 'text/html');
+        const doc = new DOMParser().parseFromString(withoutReplyFallback(item.content_html), 'text/html');
         doc.querySelectorAll('script, style, template').forEach(e => e.remove());
         doc.querySelectorAll('p, div, li, br, h1, h2, h3, h4, h5, h6, blockquote, pre, tr').forEach(e => e.after(' '));
         return (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim();

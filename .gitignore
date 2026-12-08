@@ -6,3 +6,5 @@ coverage/
 *.tsbuildinfo
 feedboard.json5
 deploy.json5
+*-config.json*
+

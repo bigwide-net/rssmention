@@ -6,6 +6,8 @@
 //
 //   GET  /groups/:group/queue.json, /comments/:feed/queue.json, /queue.json (combined)
 //   POST …/queue/approve/:guid, …/queue/reject/:guid, …/queue/dismiss/:guid   (RFC-9 body: {id, values: {reason}})
+//
+// Rejecting and removing ask for the reason in a dialog (RFC-9), which keeps the item's actions short.
 import { Config, getConfig, SpaceConfig } from '../lib/config';
 import { escapeHtml } from '../lib/content';
 import { HttpError, InvalidRequestError } from '../lib/exceptions';
@@ -18,6 +20,7 @@ import { checkGuid, checkOptionalLine } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { readQueue, SOURCE_ABOUT, StoredItem } from '../lib/storage';
 import { combinedQueueUrl, postsFeedUrl, queueActionTemplate, queueUrl } from '../lib/urls';
+import { forumOf } from './forum';
 import { getSpace } from './mention';
 
 export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md';
@@ -58,25 +61,53 @@ const hostOf = (url: string) => {
     }
 };
 
+// A comment that answers another comment, not the post.
+const isReplyToComment = (item: StoredItem) => item._rssmention.kind == 'comment' && !!parentGuidOf(parentGuidOf(item.id)!);
+
 // Where an entry comes from, e.g. "Comment from @bob.example", "Edited reply from bob.example".
 function originText(item: StoredItem): string {
     const internal = item._rssmention;
-    const kind = internal.kind == 'comment' && parentGuidOf(parentGuidOf(item.id)!) ? 'Reply' : KIND_LABELS[internal.kind];
+    const kind = isReplyToComment(item) ? 'Reply' : KIND_LABELS[internal.kind];
     const account = item._source?.accounts?.socialspec;
     return `${internal.edit ? `Edited ${kind.toLowerCase()}` : kind} from ${account ?? hostOf(internal.source)}`;
 }
 
-const FALLBACK = '<p class="without-extension-actions">To moderate, use a feed reader that supports '
-    + 'feed actions (RFC-9) and identity tokens (RFC-10), or the admin API.</p>';
+const FALLBACK = '<p class="without-extension-actions">Moderating needs a feed reader that supports feed actions, '
+    + 'like <a href="https://downread.com/">Downread</a>.</p>';
 
 const fallbackLine = (text: string, url?: string) =>
     `<p class="without-extension-actions"><small>${url ? `<a href="${escapeHtml(url)}">${escapeHtml(text)}</a>` : escapeHtml(text)}</small></p>`;
 
+// The "In reply to …" line for readers without inReplyTo (RFC-1 fallback HTML, RFC-8): the queue shows
+// entries outside their thread. Its text is the feed's title, else the address.
+const replyFallback = (target: string, feedTitle?: string) =>
+    `<p class="without-extension-source-inreplyto">In reply to <a href="${escapeHtml(target)}">${escapeHtml(feedTitle ?? target)}</a></p>`;
+
+type Kind = keyof typeof KIND_LABELS;
+const REMOVED = { post: 'post and all replies to it', comment: 'comment and all replies to it', mention: 'mention' };
+
+// The dialog that asks for the reason of rejecting (`kind` undefined) or of removing a published `kind`.
+function reasonDialog(config: Config, space: SpaceConfig, kind?: Kind) {
+    return {
+        type: 'dialog',
+        title: kind ? `Remove this ${kind}` : 'Reject the submission',
+        actions: [
+            ...(kind ? [{ type: 'display', text: `Remove the published ${REMOVED[kind]} from the site?` }] : []),
+            { type: 'input', name: 'reason', label: `Reason for ${kind ? 'removing' : 'rejecting'} (optional)`, maxLength: MAX_REASON_LENGTH, group: 'reject' },
+            { type: 'display', text: 'The author sees the reason on the submission\'s status page.', style: 'fine', group: 'reject' },
+            { type: 'button', label: 'Cancel', group: 'reject' },
+            { type: 'button', label: kind ? 'Remove' : 'Reject', style: 'major', action: queueActionTemplate(config, space, 'reject'), identity: true, group: 'reject' },
+        ],
+    };
+}
+
 /**
- * A queue entry as a feed item. In the combined queue (`combined`), the origin names the space, and each
- * control carries the space's action URL.
+ * A queue entry as a feed item. The dialogs its buttons open are added to `dialogs` (the feed's templates).
+ * In the combined queue (`n`, the space's index, given), the origin names the space, each control carries
+ * the space's action URL, and the dialog names have `n` (entries can't change a dialog's action URLs).
  */
-function queueItem(config: Config, space: SpaceConfig, item: StoredItem, combined: boolean) {
+function queueItem(config: Config, space: SpaceConfig, item: StoredItem, dialogs: Record<string, object>, n?: number) {
+    const combined = n !== undefined;
     const internal = item._rssmention;
     const origin = originText(item) + (combined ? ` in ${space.name}` : '');
     const rating = internal.moderation;
@@ -84,47 +115,66 @@ function queueItem(config: Config, space: SpaceConfig, item: StoredItem, combine
     const note = reviewUrl !== undefined
         ? rating ? moderationNote(rating, 'Published by auto-moderation') : 'Published without moderation'
         : rating && moderationNote(rating);
-    const control = (template: 'approve' | 'reason' | 'reject' | 'dismiss', group: string, extra: Record<string, string> = {}) => ({
-        template, group, ...extra,
-        ...(combined && template != 'reason' ? { action: queueActionTemplate(config, space, template) } : {}),
-    });
-    const what = internal.kind == 'post' ? 'post and all replies to it' : internal.kind == 'comment' ? 'comment and all replies to it' : 'mention';
+    const control = (template: 'approve' | 'dismiss') =>
+        ({ template, group: 'decide', ...(combined ? { action: queueActionTemplate(config, space, template) } : {}) });
+    // The button that asks for the reason in a dialog: Reject for waiting entries, Remove for published ones.
+    const reasonButton = (kind?: Kind) => {
+        const name = (kind ? `remove-${kind}` : 'rejection') + (combined ? `-${n}` : '');
+        dialogs[name] ??= reasonDialog(config, space, kind);
+        return { type: 'button', label: kind ? 'Remove' : 'Reject', dialog: name, group: 'decide' };
+    };
+    // The title of the feed of what the entry answers, as in the comment feeds: the space's name for posts,
+    // comments on a post and mentions (a reply to a comment would need the comment's own title).
+    const feedTitle = isReplyToComment(item) ? undefined : space.name;
     return {
         id: item.id,
         ...(item.url ? { url: item.url } : {}),
         ...(item.title !== undefined ? { title: item.title } : {}),
-        content_html: item.content_html + fallbackLine(origin, internal.source) + (note ? fallbackLine(note, reviewUrl) : '') + FALLBACK,
+        content_html: replyFallback(internal.target, feedTitle) + item.content_html + fallbackLine(origin, internal.source) + (note ? fallbackLine(note, reviewUrl) : '') + FALLBACK,
         date_published: internal.submittedAt,
         ...(item.authors ? { authors: item.authors } : {}),
         _source: {
             about: SOURCE_ABOUT,
             ...(item._source?.markdown ? { markdown: item._source.markdown } : {}),
             ...(item._source?.accounts ? { accounts: item._source.accounts } : {}),
-            inReplyTo: { value: internal.target },
+            inReplyTo: { value: internal.target, ...(feedTitle ? { feedTitle } : {}) },
         },
         _actions: {
             about: ACTIONS_ABOUT,
             actions: [
-                { type: 'display', text: origin, url: internal.source, group: 'about' },
-                ...(note ? [{ type: 'display', text: note, ...(reviewUrl ? { url: reviewUrl } : {}), group: 'about' }] : []),
+                // One line of plain text: where it comes from, and the moderation's note (the links are in the fallback).
+                { type: 'display', text: note ? `${origin}. ${note}` : origin, style: 'fine', group: 'about' },
                 ...(reviewUrl !== undefined
-                    ? [control('dismiss', 'dismiss'), control('reason', 'reject', { label: 'Reason for removing (optional)' }),
-                        control('reject', 'reject', { label: 'Remove', confirm: `Remove the published ${what} from the site?` })]
-                    : [control('approve', 'approve'), control('reason', 'reject'), control('reject', 'reject')]),
+                    ? [control('dismiss'), reasonButton(internal.kind)]
+                    : [control('approve'), reasonButton()]),
             ],
         },
     };
 }
 
-// The templates of a queue feed: with the space's action URLs, or without any (combined: items have them).
-function templates(config: Config, space?: SpaceConfig) {
-    const action = (name: 'approve' | 'reject' | 'dismiss') => space ? { action: queueActionTemplate(config, space, name) } : {};
+// The templates of a queue feed: with the space's action URLs, or without them (combined: items have them),
+// and the dialogs its items open.
+function templates(config: Config, dialogs: Record<string, object>, space?: SpaceConfig) {
+    const action = (name: 'approve' | 'dismiss') => space ? { action: queueActionTemplate(config, space, name) } : {};
     return {
         approve: { type: 'button', label: 'Approve', style: 'major', ...action('approve'), identity: true },
-        reason: { type: 'input', name: 'reason', label: 'Reason for rejecting (optional)', maxLength: MAX_REASON_LENGTH },
-        reject: { type: 'button', label: 'Reject', ...action('reject'), identity: true },
         dismiss: { type: 'button', label: 'Dismiss', style: 'major', ...action('dismiss'), identity: true },
+        ...dialogs,
     };
+}
+
+/**
+ * The forum's avatar as a queue's icon: of the forum the group `space` is a board of; for the combined queue (no
+ * `space`), of the forum on baseUrl's host, or of the only forum. Undefined for feed comments and forums without.
+ */
+function forumIcon(config: Config, space?: SpaceConfig): { icon: string, favicon: string } | {} {
+    const base = new URL(config.baseUrl);
+    const forum = space
+        ? space.type == 'group' ? config.forums.find(f => f.groups.includes(space.id)) : undefined
+        : forumOf(base.host) ?? (config.forums.length == 1 ? config.forums[0] : undefined);
+    if (!forum?.avatar) return {};
+    const url = `${forum.host == '*' ? base.origin : `https://${forum.host}`}/icon.${forum.avatar.ext}`;
+    return { icon: url, favicon: url };
 }
 
 function feedResponse(event: IncomingHttpRequest, feed: object): RawResponse {
@@ -138,14 +188,17 @@ export async function queueFeedHandler(_log: LogContext, event: IncomingHttpRequ
     const config = getConfig();
     const space = getSpace(event);
     await moderator(event, space, true);
+    const dialogs: Record<string, object> = {};
+    const items = (await readQueue(space.path)).map(item => queueItem(config, space, item, dialogs));
     return feedResponse(event, {
         version: 'https://jsonfeed.org/version/1.1',
         title: `${space.name}: moderation queue`,
-        description: `Submissions to ${space.name} that wait for a moderator${space.moderation.review ? ', and published ones to review' : ''}, newest first.`,
+        description: `${space.type == 'group' ? 'Posts and comments' : space.acceptMentions ? 'Comments and mentions' : 'Comments'} waiting for a moderator${space.moderation.review ? ' or a review' : ''}.`,
         home_page_url: space.type == 'group' ? postsFeedUrl(config, space, 'json') : space.feeds![0],
         feed_url: queueUrl(config, space),
-        _actions: { about: ACTIONS_ABOUT, templates: templates(config, space) },
-        items: (await readQueue(space.path)).map(item => queueItem(config, space, item, false)),
+        ...forumIcon(config, space),
+        _actions: { about: ACTIONS_ABOUT, templates: templates(config, dialogs, space) },
+        items,
     });
 }
 
@@ -159,14 +212,18 @@ export async function combinedQueueFeedHandler(_log: LogContext, event: Incoming
     const entries = (await Promise.all(spaces.map(async space => (await readQueue(space.path)).map(item => ({ space, item })))))
         .flat()
         .sort((a, b) => b.item._rssmention.submittedAt.localeCompare(a.item._rssmention.submittedAt));
+    const dialogs: Record<string, object> = {};
+    const items = entries.map(({ space, item }) => queueItem(config, space, item, dialogs, spaces.indexOf(space)));
     return feedResponse(event, {
         version: 'https://jsonfeed.org/version/1.1',
-        title: `${host}: moderation queue`,
-        description: `What waits for @${reader} in ${spaces.map(s => s.name).join(', ')}, newest first.`,
+        // Without the host: readers show it in the host's folder (the same title as its link in host-meta.json).
+        title: 'All moderation queues',
+        description: 'Everything waiting for you as a moderator.',
         home_page_url: config.baseUrl + '/',
         feed_url: combinedQueueUrl(config),
-        _actions: { about: ACTIONS_ABOUT, templates: templates(config) },
-        items: entries.map(({ space, item }) => queueItem(config, space, item, true)),
+        ...forumIcon(config),
+        _actions: { about: ACTIONS_ABOUT, templates: templates(config, dialogs) },
+        items,
     });
 }
 

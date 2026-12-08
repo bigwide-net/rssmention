@@ -7,12 +7,13 @@ import { ForumConfig, forumHost, getConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
-import { postsFeedUrl } from '../lib/urls';
+import { combinedQueueUrl, postsFeedUrl, queueUrl } from '../lib/urls';
 
 export const NS = 'https://bigwide.net/ns/';
 export const FEED_REL = NS + 'feed';
 export const PAGES_REL = NS + 'webpup-pages';
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
+export const ACCESS_PROP = NS + 'access';
 
 // The files change only with the config, i.e. on a restart.
 const CACHE_CONTROL = 'public, max-age=300';
@@ -68,16 +69,20 @@ function setFileHeaders(event: IncomingHttpRequest) {
     };
 }
 
-/** The forum's host-meta.json; `origin` is where its files are (its host). */
+/** The forum's host-meta.json; `origin` is where its files are (its host). It lists the groups' posts feeds
+ *  and, as RFC-10 `restricted` feeds, their moderation queues and the combined queue. */
 export function hostMeta(forum: ForumConfig, origin: string) {
     const config = getConfig();
     const properties: Record<string, string> = { [NS + 'title']: forum.name };
     if (forum.description) properties[NS + 'summary'] = forum.description;
     if (forum.avatar) properties[NS + 'avatar'] = `${origin}/icon.${forum.avatar.ext}`;
-    const links: object[] = forum.groups.map(id => {
-        const group = config.groups[id];
-        return { rel: FEED_REL, type: 'application/feed+json', href: postsFeedUrl(config, group, 'json'), titles: { default: group.name } };
-    });
+    const groups = forum.groups.map(id => config.groups[id]);
+    const feed = (href: string, title: string, access?: string) =>
+        ({ rel: FEED_REL, type: 'application/feed+json', href, titles: { default: title }, ...access && { properties: { [ACCESS_PROP]: access } } });
+    const links: object[] = groups.map(group => feed(postsFeedUrl(config, group, 'json'), group.name));
+    // The moderation queues, for moderators only (RFC-10 `restricted`): each group's, and the combined one.
+    links.push(...groups.map(group => feed(queueUrl(config, group), `${group.name}: moderation queue`, 'restricted')),
+        feed(combinedQueueUrl(config), 'All moderation queues', 'restricted'));
     if (forum.homepage)
         links.push({ rel: PAGES_REL, type: 'text/markdown', href: `${origin}/index.md`, properties: { [HOMEPAGE_PROP]: 'true' } });
     return { properties, links };

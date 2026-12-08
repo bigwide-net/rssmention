@@ -1,6 +1,9 @@
 process.env.LIMITS_MAX_PER_IP_PER_MINUTE = '100000';
 
 import { generateKeyPairSync, KeyObject, randomUUID, sign } from 'crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import os from 'os';
+import path from 'path';
 import request from 'supertest';
 import { createApp } from '../controller';
 import { clearIdentityCaches, identityDeps, PUPS_REL } from '../lib/identity';
@@ -53,9 +56,9 @@ describe('moderation queue', () => {
     const originalDeps = { ...processorDeps };
     const originalIdentityDeps = { ...identityDeps };
 
-    function setup(moderation: any = { mode: 'manual' }, feedOverrides: any = {}, groupOverrides: any = {}) {
+    function setup(moderation: any = { mode: 'manual' }, feedOverrides: any = {}, groupOverrides: any = {}, top: any = {}) {
         cleanup?.();
-        ({ cleanup } = testConfig({ moderation, moderators: ['mod.example'], ...groupOverrides }, feedOverrides, { moderators: ['@global.example'] }));
+        ({ cleanup } = testConfig({ moderation, moderators: ['mod.example'], ...groupOverrides }, feedOverrides, { moderators: ['@global.example'], ...top }));
         app = createApp({ happyServer: false });
     }
 
@@ -151,7 +154,7 @@ describe('moderation queue', () => {
             const { status } = await submitPost();
             expect(status).toEqual({ status: 'pending' });
             const item = (await queue()).body.items[0];
-            expect(item._actions.actions).toContainEqual({ type: 'display', text: 'Auto-moderation: 20 % likely unacceptable. Looks like an ad.', group: 'about' });
+            expect(item._actions.actions).toContainEqual({ type: 'display', text: 'Post from @alice.example. Auto-moderation: 20 % likely unacceptable. Looks like an ad.', style: 'fine', group: 'about' });
             expect(item.content_html).toContain('20 % likely unacceptable');
         });
 
@@ -165,8 +168,27 @@ describe('moderation queue', () => {
     });
 
     describe('the queue feed', () => {
+        it('has the avatar of the group\'s forum as its icon, the combined queue that of the only forum', async () => {
+            const dir = mkdtempSync(path.join(os.tmpdir(), 'feedboard-avatar-'));
+            try {
+                const avatar = path.join(dir, 'logo.png');
+                writeFileSync(avatar, 'png');
+                setup(undefined, {}, {}, { forums: [{ host: 'forum.example', name: 'Forum', avatar, groups: ['twowaves'] }] });
+                const icon = 'https://forum.example/icon.png';
+                expect((await queue()).body).toMatchObject({ icon, favicon: icon });
+                expect((await queue(undefined, '')).body).toMatchObject({ icon, favicon: icon });
+                // Feed comments belong to no forum.
+                expect((await queue(token({ host: 'global.example' }), '/comments/blog')).body.icon).toBeUndefined();
+                setup();
+                expect((await queue()).body.icon).toBeUndefined();
+            } finally {
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+
         it('is a JSON Feed with RFC-9 actions for each submission', async () => {
-            const { guid } = await submitPost({ markdown: undefined, html: '<p>My first post</p><p class="without-extension-actions">sneaky</p>' });
+            const { guid } = await submitPost({ markdown: undefined, html: `<p class="without-extension-source-inreplyto">In reply to <a href="${G}/posts.xml">Their fallback</a></p>`
+                + '<p>My first post</p><p class="without-extension-actions">sneaky</p>' });
             const res = await queue();
             expect(res.status).toBe(200);
             expect(res.headers['content-type']).toContain('application/feed+json');
@@ -177,20 +199,27 @@ describe('moderation queue', () => {
             expect(feed.feed_url).toBe(`${G}/queue.json`);
             expect(feed._actions.templates).toEqual({
                 approve: { type: 'button', label: 'Approve', style: 'major', action: `${G}/queue/approve/{id}`, identity: true },
-                reason: { type: 'input', name: 'reason', label: 'Reason for rejecting (optional)', maxLength: 500 },
-                reject: { type: 'button', label: 'Reject', action: `${G}/queue/reject/{id}`, identity: true },
                 dismiss: { type: 'button', label: 'Dismiss', style: 'major', action: `${G}/queue/dismiss/{id}`, identity: true },
+                // Only the dialogs that entries open.
+                rejection: { type: 'dialog', title: 'Reject the submission', actions: [
+                    { type: 'input', name: 'reason', label: 'Reason for rejecting (optional)', maxLength: 500, group: 'reject' },
+                    { type: 'display', text: 'The author sees the reason on the submission\'s status page.', style: 'fine', group: 'reject' },
+                    { type: 'button', label: 'Cancel', group: 'reject' },
+                    { type: 'button', label: 'Reject', style: 'major', action: `${G}/queue/reject/{id}`, identity: true, group: 'reject' },
+                ] },
             });
             const [item] = feed.items;
-            expect(item).toMatchObject({ id: guid, title: 'Hello group', _source: { inReplyTo: { value: `${G}/posts.xml` } } });
+            expect(item).toMatchObject({ id: guid, title: 'Hello group', _source: { inReplyTo: { value: `${G}/posts.xml`, feedTitle: 'Two Waves RSS Discussion' } } });
             expect(item._actions.actions).toEqual([
-                { type: 'display', text: 'Post from @alice.example', url: ALICE, group: 'about' },
-                { template: 'approve', group: 'approve' },
-                { template: 'reason', group: 'reject' },
-                { template: 'reject', group: 'reject' },
+                { type: 'display', text: 'Post from @alice.example', style: 'fine', group: 'about' },
+                { template: 'approve', group: 'decide' },
+                { type: 'button', label: 'Reject', dialog: 'rejection', group: 'decide' },
             ]);
             expect(item.content_html).toContain('class="without-extension-actions"');
             expect(item.content_html).not.toContain('sneaky');
+            // The submission's own "In reply to" line is dropped; the queue adds one, as entries are outside their thread (RFC-1).
+            expect(item.content_html).not.toContain('Their fallback');
+            expect(item.content_html).toMatch(new RegExp(`^<p class="without-extension-source-inreplyto">In reply to <a href="${G}/posts.xml">Two Waves RSS Discussion</a></p><p>My first post</p>`));
         });
 
         it('requires an identity token', async () => {
@@ -362,7 +391,11 @@ describe('moderation queue', () => {
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', target), bobComment('r1', reply)]) };
             await submit(`${BOB}#r1`, reply);
             const [item] = (await queue()).body.items;
-            expect(item._actions.actions[0]).toEqual({ type: 'display', text: 'Reply from @bob.example', url: `${BOB}#r1`, group: 'about' });
+            expect(item._actions.actions[0]).toEqual({ type: 'display', text: 'Reply from @bob.example. Auto-moderation: 90 % likely unacceptable.', style: 'fine', group: 'about' });
+            // A reply to a comment: no feed title, so the "In reply to" line shows the address
+            expect(item._source.inReplyTo).toEqual({ value: reply });
+            expect(item.content_html).toMatch(/^<p class="without-extension-source-inreplyto">In reply to <a href="([^"]+)">\1<\/a><\/p>/);
+            expect(item.content_html).toContain(`<a href="${reply}">`);
         });
 
         it('can be listed, approved and rejected with the admin token', async () => {
@@ -389,12 +422,14 @@ describe('moderation queue', () => {
             const [item] = (await queue()).body.items;
             expect(item.id).toBe(guid);
             expect(item._actions.actions).toEqual([
-                { type: 'display', text: 'Post from @alice.example', url: ALICE, group: 'about' },
-                { type: 'display', text: 'Published by auto-moderation: 3 % likely unacceptable. Friendly.', url: status.pubUrl, group: 'about' },
-                { template: 'dismiss', group: 'dismiss' },
-                { template: 'reason', group: 'reject', label: 'Reason for removing (optional)' },
-                { template: 'reject', group: 'reject', label: 'Remove', confirm: 'Remove the published post and all replies to it from the site?' },
+                { type: 'display', text: 'Post from @alice.example. Published by auto-moderation: 3 % likely unacceptable. Friendly.', style: 'fine', group: 'about' },
+                { template: 'dismiss', group: 'decide' },
+                { type: 'button', label: 'Remove', dialog: 'remove-post', group: 'decide' },
             ]);
+            const dialog = (await queue()).body._actions.templates['remove-post'];
+            expect(dialog).toMatchObject({ type: 'dialog', title: 'Remove this post' });
+            expect(dialog.actions[0]).toEqual({ type: 'display', text: 'Remove the published post and all replies to it from the site?' });
+            expect(dialog.actions[4]).toMatchObject({ label: 'Remove', action: `${G}/queue/reject/{id}` });
             // It is published, not pending
             clearStatuses();
             expect((await request(app).get(`/groups/twowaves/status/${guid}`)).body.status).not.toBe('pending');
@@ -409,7 +444,7 @@ describe('moderation queue', () => {
             setup({ mode: 'auto', review: true });
             await submitPost();
             const [item] = (await queue()).body.items;
-            expect(item._actions.actions[1]).toMatchObject({ type: 'display', text: 'Published without moderation' });
+            expect(item._actions.actions[0]).toMatchObject({ type: 'display', text: 'Post from @alice.example. Published without moderation' });
         });
 
         it('dismiss keeps the item', async () => {
@@ -473,17 +508,22 @@ describe('moderation queue', () => {
             expect(res.status).toBe(200);
             expect(res.headers['cache-control']).toBe('private, no-store');
             const feed = res.body;
-            expect(feed).toMatchObject({ title: 'rm.example: moderation queue', feed_url: 'https://rm.example/queue.json' });
+            expect(feed).toMatchObject({ title: 'All moderation queues', feed_url: 'https://rm.example/queue.json' });
             expect(feed._actions.templates.approve).toEqual({ type: 'button', label: 'Approve', style: 'major', identity: true });
             expect(feed.items.map((i: any) => i.id)).toEqual([comment, post]);
             const C = 'https://rm.example/comments/blog';
             expect(feed.items[0]._actions.actions).toEqual([
-                { type: 'display', text: 'Comment from @bob.example in The Blog', url: `${BOB}#c1`, group: 'about' },
-                { template: 'approve', group: 'approve', action: `${C}/queue/approve/{id}` },
-                { template: 'reason', group: 'reject' },
-                { template: 'reject', group: 'reject', action: `${C}/queue/reject/{id}` },
+                { type: 'display', text: 'Comment from @bob.example in The Blog', style: 'fine', group: 'about' },
+                { template: 'approve', group: 'decide', action: `${C}/queue/approve/{id}` },
+                { type: 'button', label: 'Reject', dialog: 'rejection-1', group: 'decide' },
             ]);
-            expect(feed.items[1]._actions.actions[1]).toEqual({ template: 'approve', group: 'approve', action: `${G}/queue/approve/{id}` });
+            expect(feed.items[1]._actions.actions.slice(1)).toEqual([
+                { template: 'approve', group: 'decide', action: `${G}/queue/approve/{id}` },
+                { type: 'button', label: 'Reject', dialog: 'rejection-0', group: 'decide' },
+            ]);
+            // A dialog per space, as entries can't change the dialog's action URL.
+            expect(feed._actions.templates['rejection-0'].actions[3].action).toBe(`${G}/queue/reject/{id}`);
+            expect(feed._actions.templates['rejection-1'].actions[3].action).toBe(`${C}/queue/reject/{id}`);
             expect((await act('approve', comment, {}, token(), '/comments/blog')).status).toBe(200);
         });
 

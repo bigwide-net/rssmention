@@ -12,6 +12,10 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const FEED = 'https://bigwide.net/ns/feed';
 const feedLink = (id: string, name: string) =>
     ({ rel: FEED, type: 'application/feed+json', href: `https://rm.example/groups/${id}/posts.json`, titles: { default: name } });
+const restricted = (href: string, title: string) =>
+    ({ rel: FEED, type: 'application/feed+json', href, titles: { default: title }, properties: { 'https://bigwide.net/ns/access': 'restricted' } });
+const queueLink = (id: string, name: string) => restricted(`https://rm.example/groups/${id}/queue.json`, `${name}: moderation queue`);
+const COMBINED_QUEUE = restricted('https://rm.example/queue.json', 'All moderation queues');
 
 describe('forums', () => {
     let dir: string;
@@ -88,7 +92,7 @@ describe('forums', () => {
             return req;
         };
 
-        it('serves each host its forum\'s host-meta.json, with the group feeds in order', async () => {
+        it('serves each host its forum\'s host-meta.json, with the group feeds in order and the queues as restricted feeds', async () => {
             setConfig(parse(TWO));
             const a = await hostMeta({ Host: 'a.example', 'X-Forwarded-Proto': 'https' }).expect(200);
             expect(a.headers['content-type']).toMatch(/^application\/json/);
@@ -102,12 +106,15 @@ describe('forums', () => {
                 links: [
                     feedLink('b', 'Group B'),
                     feedLink('a', 'Group A'),
+                    queueLink('b', 'Group B'),
+                    queueLink('a', 'Group A'),
+                    COMBINED_QUEUE,
                     { rel: 'https://bigwide.net/ns/webpup-pages', type: 'text/markdown', href: 'https://a.example/index.md',
                         properties: { 'https://bigwide.net/ns/webpup-homepage': 'true' } },
                 ],
             });
             const b = await hostMeta({ Host: 'B.example:443' }).expect(200);
-            expect(b.body).toEqual({ properties: { 'https://bigwide.net/ns/title': 'Forum B' }, links: [feedLink('c', 'Group C')] });
+            expect(b.body).toEqual({ properties: { 'https://bigwide.net/ns/title': 'Forum B' }, links: [feedLink('c', 'Group C'), queueLink('c', 'Group C'), COMBINED_QUEUE] });
             await hostMeta({ Host: 'c.example' }).expect(404);
         });
 

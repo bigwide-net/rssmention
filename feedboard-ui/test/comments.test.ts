@@ -93,7 +93,9 @@ describe('rendering', () => {
         expect(details.open).toBe(false);
         expect(details.querySelector('summary')!.textContent).toBe('Technical details');
         expect([...details.querySelectorAll<HTMLInputElement>('input')].map(i => i.value))
-            .toEqual([`${F}/comments.json#P000000001-fffff`, 'https://fb.example/groups/g/comment']);
+            .toEqual([`${F}/comments.json#P000000001-fffff`,
+                `<p class="without-extension-source-inreplyto">In reply to <a href="${F}/comments.json#P000000001-fffff">${F}/comments.json#P000000001-fffff</a></p>`,
+                'https://fb.example/groups/g/comment']);
         button.click();
         expect(el.querySelector('.fb-reply-panel')).toBeNull();
     });
@@ -124,6 +126,12 @@ describe('rendering', () => {
             authors: [{name: 'Eve'}], _mention: {republish: 'link'}}}], ctx());
         expect(el.querySelector('.fb-mention-link a')!.getAttribute('href')).toBe('https://blog.example/p/1');
         expect(el.querySelector('.fb-comment-actions')).toBeNull();
+    });
+
+    test('bodies lose the "In reply to" fallback: the comment is below what it answers', () => {
+        const el = commentTree([{id: 'r', feedUrl: `${F}/comments.json`, depth: 1, item: {id: 'r',
+            content_html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://fb.example/x">Board</a></p><p>Agreed</p>'}}], ctx());
+        expect(el.querySelector('.fb-comment-body')!.textContent).toBe('Agreed');
     });
 
     test('untrusted HTML is rendered without scripts or handlers', () => {

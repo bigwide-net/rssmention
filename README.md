@@ -134,7 +134,12 @@ are read at startup. On each forum's host, feedboard serves:
   of RFC-6 (`https://bigwide.net/ns/title`, `…/summary`, `…/avatar`), and the JSON Feeds of its groups'
   posts in their order, with the link relation `https://bigwide.net/ns/feed` of
   [RFC-7](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md#registering-feeds-in-host-metajson)
-  and the group's name as the title. The home page is linked as an RFC-6
+  and the group's name as the title. After them, for moderators, the groups' [moderation queues](#moderation)
+  ("<group>: moderation queue") and the combined queue ("All moderation queues"), each with
+  `"properties": {"https://bigwide.net/ns/access": "restricted"}` as
+  [RFC-10](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md#announcing-a-feed)
+  announces feeds that need an identity token: readers offer to subscribe as the user, and pages for
+  visitors (feedboard-ui, webpup) leave them out. The home page is linked as an RFC-6
   [page](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#pages) with
   `https://bigwide.net/ns/webpup-homepage`.
 - `/index.md`: the home page, if configured.
@@ -204,7 +209,7 @@ comments and mentions alike:
 
 With `review: true` (modes `auto` and `ai`; default `false`), what is published without a moderator appears
 in the queue as well, for moderators who want to have a look: with the rating, if any, and a link to the
-published item. **Dismiss** keeps it; **Remove** (with an optional reason) deletes it from the site, with
+published item. **Dismiss** keeps it; **Remove** (with an optional reason, asked in a dialog) deletes it from the site, with
 all replies to it, and its author learns the reason on the status page (`moderation-rejected`). An edit
 replaces the entry; deleting the item drops it.
 
@@ -229,8 +234,8 @@ Only moderators can read it: it
 needs an RFC-10 identity token (`Authorization: Bearer <token>`, a read token or an action token) whose
 domain is one of the space's or the global moderators. Without one, the answer is `401` with
 `WWW-Authenticate: Bearer realm="…", identity="required"`; other domains get `403`. Each item shows the
-submission, where it comes from, the rating, and RFC-9 actions: **Approve**, and **Reject** with an
-optional reason. The buttons need an action token (`identity: true`); read tokens get `403`
+submission, a small line with where it comes from and the rating, and RFC-9 actions: **Approve**, and
+**Reject**, which asks for an optional reason in a dialog (**Remove** for entries for review). The buttons need an action token (`identity: true`); read tokens get `403`
 (`insufficient_scope`), and each action token is good for one request. Readers without RFC-9 see a short
 note instead (`class="without-extension-actions"`). The tokens are checked as RFC-10 says: `aud` must be
 the origin of `baseUrl`, and the signing key is found through the domain's `host-meta.json`, its PUPS
@@ -244,7 +249,11 @@ Domains that moderate nothing get `403`.
 
 Posts and comments never carry actions: `_actions` of submitted items is ignored, and elements with the
 class `without-extension-actions` (RFC-9's fallbacks) are removed from their HTML, with their content,
-without rejecting the submission.
+without rejecting the submission. The same happens to the "In reply to …" line that replies carry for
+readers without `inReplyTo` (class `without-extension-source-inreplyto`, RFC-1 "Fallback HTML"): in the
+comment feeds every comment sits below what it answers, so republished items have no such line. Queue
+entries are shown outside their thread, so the queue adds one to each entry, for readers that don't
+know `inReplyTo`.
 
 ## Mentions sent (RFC-11)
 
@@ -424,7 +433,9 @@ curl https://rm.example.org/groups/twowaves/posts.xml
 ```
 
 **2. Publish the item in her own feed.** `source:inReplyTo` is the group feed. The `socialspec` account
-must be the host name of her feed if `requireSocialSpec` is set.
+must be the host name of her feed if `requireSocialSpec` is set. The HTML starts with an "In reply to …"
+line for the readers of her feed that don't know `inReplyTo` (RFC-1 "Fallback HTML"); feedboard removes
+it.
 
 ```xml
 <rss version="2.0" xmlns:source="http://source.scripting.com/" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -438,9 +449,9 @@ must be the host name of her feed if `requireSocialSpec` is set.
       <link>https://alice.example.com/2026/11/rss-social</link>
       <pubDate>Wed, 04 Nov 2026 10:00:00 GMT</pubDate>
       <dc:creator>Alice</dc:creator>
-      <description>&lt;p&gt;I think &lt;strong&gt;feeds&lt;/strong&gt; are all we need.&lt;/p&gt;</description>
+      <description>&lt;p class="without-extension-source-inreplyto"&gt;In reply to &lt;a href="https://rm.example.org/groups/twowaves/posts.xml"&gt;Two Waves RSS Discussion&lt;/a&gt;&lt;/p&gt;&lt;p&gt;I think &lt;strong&gt;feeds&lt;/strong&gt; are all we need.&lt;/p&gt;</description>
       <source:markdown>I think **feeds** are all we need.</source:markdown>
-      <source:inReplyTo>https://rm.example.org/groups/twowaves/posts.xml</source:inReplyTo>
+      <source:inReplyTo feedTitle="Two Waves RSS Discussion">https://rm.example.org/groups/twowaves/posts.xml</source:inReplyTo>
     </item>
   </channel>
 </rss>
@@ -459,10 +470,10 @@ The same item in JSON Feed:
     "url": "https://alice.example.com/2026/11/rss-social",
     "date_published": "2026-11-04T10:00:00Z",
     "authors": [{ "name": "Alice" }],
-    "content_html": "<p>I think <strong>feeds</strong> are all we need.</p>",
+    "content_html": "<p class=\"without-extension-source-inreplyto\">In reply to <a href=\"https://rm.example.org/groups/twowaves/posts.json\">Two Waves RSS Discussion</a></p><p>I think <strong>feeds</strong> are all we need.</p>",
     "_source": {
       "markdown": "I think **feeds** are all we need.",
-      "inReplyTo": "https://rm.example.org/groups/twowaves/posts.json"
+      "inReplyTo": { "value": "https://rm.example.org/groups/twowaves/posts.json", "feedTitle": "Two Waves RSS Discussion" }
     }
   }]
 }

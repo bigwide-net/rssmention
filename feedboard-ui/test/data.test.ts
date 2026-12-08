@@ -30,6 +30,14 @@ describe('boards', () => {
             {name: 'a-2', url: 'https://other.example/groups/a/posts.json', title: undefined},
         ]);
     });
+
+    test('links: no feeds that visitors can\'t read (RFC-10 restricted, personal, unknown levels)', () => {
+        const feed = (name: string, access?: string) =>
+            ({rel: NS + 'feed', type: 'application/feed+json', href: `https://fb.example/groups/${name}/posts.json`, ...access && {properties: {[NS + 'access']: access}}});
+        const links = boardLinks({links: [feed('a'), feed('b', 'public'), feed('c', 'optional'), feed('d', 'restricted'), feed('e', 'personal'), feed('f', 'secret'),
+            {rel: NS + 'feed', type: 'application/feed+json', href: 'https://fb.example/queue.json', properties: {[NS + 'access']: 'restricted'}}]}, 'https://f.example');
+        expect(links.map(l => l.name)).toEqual(['a', 'b', 'c']);
+    });
 });
 
 describe('RFC-13 archives', () => {

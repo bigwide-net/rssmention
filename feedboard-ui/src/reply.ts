@@ -1,9 +1,10 @@
 // "Reply" and "New post": feedboard takes posts and comments as items of the author's own feed plus a
 // webmention (RFC-4). Readers that support feedboard do that for their users, so the panel recommends
 // one, with the forum's @host. Behind "Technical details": what any feed needs, the address to reply to
-// (inReplyTo and the webmention's target) and the endpoint, each with a Copy button.
+// (inReplyTo and the webmention's target), the "In reply to …" line for readers without inReplyTo and
+// the endpoint, each with a Copy button.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
-import type { Submissions } from './jsonfeed';
+import { escapeHtml, REPLY_FALLBACK_CLASS, type Submissions } from './jsonfeed';
 
 export const RFC4_URL = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md';
 
@@ -36,6 +37,11 @@ function copyRow(label: string, value: string): HTMLElement {
     return row;
 }
 
+/** The "In reply to …" line that a reply's HTML starts with, for readers without inReplyTo (RFC-1
+ *  "Fallback HTML"). feedboard removes it when it republishes the item. */
+export const replyFallbackHtml = (target: string) =>
+    `<p class="${REPLY_FALLBACK_CLASS}">In reply to <a href="${escapeHtml(target)}">${escapeHtml(target)}</a></p>`;
+
 /** A reader that supports feedboard: posting and replying there is a matter of following the forum. */
 export const READER = {name: 'Downread', url: 'https://downread.com/'};
 
@@ -61,6 +67,7 @@ export function replyPanel(target: string, submissions: Submissions | undefined,
             : ['Any feed works (RSS or JSON Feed): publish an item with ', newHtml('code', {}, 'inReplyTo'),
                 ' set to the board’s address, then send a webmention with your feed’s URL + ', newHtml('code', {}, '#guid'), ' as source and the board’s address as target.']);
         details.appendChild(copyRow(kind == 'reply' ? 'In reply to' : 'Board address', target));
+        details.appendChild(copyRow('First line of the item’s HTML, for readers without inReplyTo', replyFallbackHtml(target)));
         details.appendChild(copyRow('Webmention endpoint', endpoint));
         addHtml(details, 'p', {class: 'fb-reply-help'}, newHtml('a', {href: RFC4_URL, target: '_blank', rel: 'noopener'}, 'How posting with a feed works'));
     }

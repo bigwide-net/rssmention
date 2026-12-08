@@ -34,6 +34,29 @@ describe('processContent()', () => {
         });
     });
 
+    describe('RFC-1 inReplyTo fallbacks', () => {
+        it('drops elements with the class without-extension-source-inreplyto and their content', () => {
+            expect(ok({ html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://g.example/posts.json#p1">Group</a></p><p>Hello there</p>' }))
+                .toBe('<p>Hello there</p>');
+            expect(ok({ html: '<p class="x without-extension-source-inreplyto">In reply to Group</p>\n<p>Hello there</p>' })).toBe('<p>Hello there</p>');
+        });
+
+        it('drops it together with the actions fallback', () => {
+            expect(ok({ html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://g.example/">G</a></p><p>Hello there</p>'
+                + '<p class="without-extension-actions"><a href="https://x.example/like">Like</a></p>' })).toBe('<p>Hello there</p>');
+        });
+
+        it('matches the class token exactly', () => {
+            expect(ok({ html: '<p class="without-extension-source-inreplyto-x">In reply to G</p><p>Hello there</p>' })).toContain('In reply to G');
+            expect(ok({ html: '<p class="Without-Extension-Source-InReplyTo">In reply to G</p><p>Hello there</p>' })).toContain('In reply to G');
+        });
+
+        it('does not count it for minLength', () => {
+            expect(processContent({ html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://g.example/">A long feed title</a></p><p>Hi</p>' },
+                { ...rules, minLength: 10 })).toMatchObject({ ok: false, code: 'too-short' });
+        });
+    });
+
     describe('minLength', () => {
         const min = { ...rules, minLength: 10 };
 
