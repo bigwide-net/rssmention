@@ -209,7 +209,7 @@ comments and mentions alike:
 
 With `review: true` (modes `auto` and `ai`; default `false`), what is published without a moderator appears
 in the queue as well, for moderators who want to have a look: with the rating, if any, and a link to the
-published item. **Dismiss** keeps it; **Remove** (with an optional reason, asked in a dialog) deletes it from the site, with
+published item. **Accept** keeps it; **Reject** (with an optional reason, asked in a dialog) deletes it from the site, with
 all replies to it, and its author learns the reason on the status page (`moderation-rejected`). An edit
 replaces the entry; deleting the item drops it.
 
@@ -235,7 +235,7 @@ needs an RFC-10 identity token (`Authorization: Bearer <token>`, a read token or
 domain is one of the space's or the global moderators. Without one, the answer is `401` with
 `WWW-Authenticate: Bearer realm="…", identity="required"`; other domains get `403`. Each item shows the
 submission, a small line with where it comes from and the rating, and RFC-9 actions: **Approve**, and
-**Reject**, which asks for an optional reason in a dialog (**Remove** for entries for review). The buttons need an action token (`identity: true`); read tokens get `403`
+**Reject**, which asks for an optional reason in a dialog (**Accept** and **Reject** for entries for review). The buttons need an action token (`identity: true`); read tokens get `403`
 (`insufficient_scope`), and each action token is good for one request. Readers without RFC-9 see a short
 note instead (`class="without-extension-actions"`). The tokens are checked as RFC-10 says: `aud` must be
 the origin of `baseUrl`, and the signing key is found through the domain's `host-meta.json`, its PUPS
@@ -357,7 +357,7 @@ Both:
 | `GET /submissions.(json\|xml)` | the `submissions` element, for feeds to include |
 | `GET /status/<guid>` | submission status: `waiting`, `pending` (in the moderation queue), `success`, `deleted` or `failure` (in memory, kept ≥ 1 hour; `pending` as long as the submission waits). `success` has `kind: "mention"` for mentions |
 | `GET /queue.json` | the moderation queue, for moderators with an RFC-10 identity token, see [Moderation](#moderation) |
-| `POST /queue/(approve\|reject\|dismiss)/<guid>` | the RFC-9 actions of the queue (body `{id, action, values: {reason}}`), with an RFC-10 action token. `approve` and `reject` for waiting submissions, `dismiss` and `reject` (Remove) for entries for review. Answer `{message, actions}`; `404` if the entry is gone |
+| `POST /queue/(approve\|reject\|dismiss)/<guid>` | the RFC-9 actions of the queue (body `{id, action, values: {reason}}`), with an RFC-10 action token. `approve` and `reject` for waiting submissions, `dismiss` (Accept) and `reject` for entries for review. Answer `{actions}`; `404` if the entry is gone |
 
 `GET /queue.json`, directly below `baseUrl`, is the [combined queue](#moderation) of all groups and feeds
 that the reader moderates.

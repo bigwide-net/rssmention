@@ -86,13 +86,13 @@ const REMOVED = { post: 'post and all replies to it', comment: 'comment and all 
 function reasonDialog(config: Config, space: SpaceConfig, kind?: Kind) {
     return {
         type: 'dialog',
-        title: kind ? `Remove this ${kind}` : 'Reject the submission',
+        title: kind ? `Reject this ${kind}` : 'Reject the submission',
         actions: [
             ...(kind ? [{ type: 'display', text: `Remove the published ${REMOVED[kind]} from the site?` }] : []),
             { type: 'input', name: 'reason', label: `Reason for ${kind ? 'removing' : 'rejecting'} (optional)`, maxLength: MAX_REASON_LENGTH, group: 'reject' },
             { type: 'display', text: 'The author sees the reason on the submission\'s status page.', style: 'fine', group: 'reject' },
             { type: 'button', label: 'Cancel', group: 'reject' },
-            { type: 'button', label: kind ? 'Remove' : 'Reject', style: 'major', action: queueActionTemplate(config, space, 'reject'), identity: true, group: 'reject' },
+            { type: 'button', label: 'Reject', style: 'major', action: queueActionTemplate(config, space, 'reject'), identity: true, group: 'reject' },
         ],
     };
 }
@@ -113,11 +113,11 @@ function queueItem(config: Config, space: SpaceConfig, item: StoredItem, dialogs
         : rating && moderationNote(rating);
     const control = (template: 'approve' | 'dismiss') =>
         ({ template, group: 'decide', ...(combined ? { action: queueActionTemplate(config, space, template) } : {}) });
-    // The button that asks for the reason in a dialog: Reject for waiting entries, Remove for published ones.
+    // Reject, which asks for the reason in a dialog (for published entries: whether to remove them).
     const reasonButton = (kind?: Kind) => {
         const name = (kind ? `remove-${kind}` : 'rejection') + (combined ? `-${n}` : '');
         dialogs[name] ??= reasonDialog(config, space, kind);
-        return { type: 'button', label: kind ? 'Remove' : 'Reject', dialog: name, group: 'decide' };
+        return { type: 'button', label: 'Reject', dialog: name, group: 'decide' };
     };
     // The title of the feed of what the entry answers, as in the comment feeds: the space's name for posts,
     // comments on a post and mentions (a reply to a comment would need the comment's own title).
@@ -156,7 +156,7 @@ function templates(config: Config, dialogs: Record<string, object>, space?: Spac
     const action = (name: 'approve' | 'dismiss') => space ? { action: queueActionTemplate(config, space, name) } : {};
     return {
         approve: { type: 'button', label: 'Approve', style: 'major', ...action('approve'), identity: true },
-        dismiss: { type: 'button', label: 'Dismiss', style: 'major', ...action('dismiss'), identity: true },
+        dismiss: { type: 'button', label: 'Accept', style: 'major', ...action('dismiss'), identity: true },
         ...dialogs,
     };
 }
@@ -247,7 +247,7 @@ export async function approveActionHandler(_log: LogContext, event: IncomingHttp
     const outcome = await approveSubmission(space, guid, host);
     if (outcome.status == 'not-found') throw actionFailure(404, GONE);
     if (outcome.status == 'failure') throw actionFailure(409, `Not published: ${outcome.failure.text}`);
-    return { message: 'Approved', actions: [{ type: 'display', text: `Approved by @${host}`, url: outcome.pubUrl }] };
+    return { actions: [{ type: 'display', text: `Approved by @${host}`, url: outcome.pubUrl }] };
 }
 
 // POST …/queue/reject/:guid: rejects a waiting submission, or removes a published item under review.
@@ -258,13 +258,13 @@ export async function rejectActionHandler(_log: LogContext, event: IncomingHttpR
     const reason = event.body?.values?.reason;
     if (!await rejectSubmission(space, guid, host, reason === null ? undefined : checkOptionalLine(reason, 'reason', MAX_REASON_LENGTH)))
         throw actionFailure(404, GONE);
-    return { message: 'Rejected', actions: [{ type: 'display', text: `Rejected by @${host}` }] };
+    return { actions: [{ type: 'display', text: `Rejected by @${host}` }] };
 }
 
-// POST …/queue/dismiss/:guid: keeps a published item under review.
+// POST …/queue/dismiss/:guid: keeps a published item under review (the Accept button).
 export async function dismissActionHandler(_log: LogContext, event: IncomingHttpRequest) {
     const space = getSpace(event);
     const host = await moderator(event, space, false);
     if (!await dismissReview(space, actionGuid(event), host)) throw actionFailure(404, GONE);
-    return { message: 'Dismissed', actions: [{ type: 'display', text: `Dismissed by @${host}` }] };
+    return { actions: [{ type: 'display', text: `Accepted by @${host}` }] };
 }

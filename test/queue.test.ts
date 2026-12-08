@@ -199,7 +199,7 @@ describe('moderation queue', () => {
             expect(feed.feed_url).toBe(`${G}/queue.json`);
             expect(feed._actions.templates).toEqual({
                 approve: { type: 'button', label: 'Approve', style: 'major', action: `${G}/queue/approve/{id}`, identity: true },
-                dismiss: { type: 'button', label: 'Dismiss', style: 'major', action: `${G}/queue/dismiss/{id}`, identity: true },
+                dismiss: { type: 'button', label: 'Accept', style: 'major', action: `${G}/queue/dismiss/{id}`, identity: true },
                 // Only the dialogs that entries open.
                 rejection: { type: 'dialog', title: 'Reject the submission', actions: [
                     { type: 'input', name: 'reason', label: 'Reason for rejecting (optional)', maxLength: 500, group: 'reject' },
@@ -273,7 +273,7 @@ describe('moderation queue', () => {
             const { guid } = await submitPost();
             const res = await act('approve', guid);
             expect(res.status).toBe(200);
-            expect(res.body).toEqual({ message: 'Approved', actions: [{ type: 'display', text: 'Approved by @mod.example', url: expect.stringContaining(guid) }] });
+            expect(res.body).toEqual({ actions: [{ type: 'display', text: 'Approved by @mod.example', url: expect.stringContaining(guid) }] });
             expect((await posts()).map((i: any) => i.id)).toEqual([guid]);
             expect((await request(app).get(`/groups/twowaves/status/${guid}`)).body).toMatchObject({ status: 'success' });
             expect((await queue()).body.items).toEqual([]);
@@ -289,7 +289,7 @@ describe('moderation queue', () => {
         it('reject fails the submission with the reason', async () => {
             const { guid } = await submitPost();
             const res = await act('reject', guid, { reason: 'Off topic.' }, token({ host: 'global.example' }));
-            expect(res.body).toEqual({ message: 'Rejected', actions: [{ type: 'display', text: 'Rejected by @global.example' }] });
+            expect(res.body).toEqual({ actions: [{ type: 'display', text: 'Rejected by @global.example' }] });
             expect((await request(app).get(`/groups/twowaves/status/${guid}`)).body).toMatchObject({ status: 'failure', code: 'moderation-rejected', text: 'Off topic.' });
             expect(await posts()).toEqual([]);
             expect((await queue()).body.items).toEqual([]);
@@ -423,12 +423,12 @@ describe('moderation queue', () => {
             expect(item._actions.actions).toEqual([
                 { type: 'display', text: 'Post from @alice.example. Published by auto-moderation: 3 % likely unacceptable. Friendly.', style: 'fine', group: 'about' },
                 { template: 'dismiss', group: 'decide' },
-                { type: 'button', label: 'Remove', dialog: 'remove-post', group: 'decide' },
+                { type: 'button', label: 'Reject', dialog: 'remove-post', group: 'decide' },
             ]);
             const dialog = (await queue()).body._actions.templates['remove-post'];
-            expect(dialog).toMatchObject({ type: 'dialog', title: 'Remove this post' });
+            expect(dialog).toMatchObject({ type: 'dialog', title: 'Reject this post' });
             expect(dialog.actions[0]).toEqual({ type: 'display', text: 'Remove the published post and all replies to it from the site?' });
-            expect(dialog.actions[4]).toMatchObject({ label: 'Remove', action: `${G}/queue/reject/{id}` });
+            expect(dialog.actions[4]).toMatchObject({ label: 'Reject', action: `${G}/queue/reject/{id}` });
             // It is published, not pending
             clearStatuses();
             expect((await request(app).get(`/groups/twowaves/status/${guid}`)).body.status).not.toBe('pending');
@@ -450,7 +450,7 @@ describe('moderation queue', () => {
             setup({ mode: 'auto', review: true });
             const { guid } = await submitPost();
             const res = await act('dismiss', guid);
-            expect(res.body).toEqual({ message: 'Dismissed', actions: [{ type: 'display', text: 'Dismissed by @mod.example' }] });
+            expect(res.body).toEqual({ actions: [{ type: 'display', text: 'Accepted by @mod.example' }] });
             expect((await queue()).body.items).toEqual([]);
             expect(await posts()).toHaveLength(1);
             expect((await act('dismiss', guid)).status).toBe(404);
