@@ -1,5 +1,4 @@
 import { excerpt, itemAuthor, itemHtml, itemText, replyTotal, toPost, withoutReplyFallback } from '../src/jsonfeed';
-import { replyFallbackHtml } from '../src/reply';
 
 test('text of HTML and Markdown bodies', () => {
     expect(itemText({content_html: '<p>One <b>two</b></p><p>three</p><script>x()</script>'})).toBe('One two three');
@@ -42,10 +41,5 @@ describe('the inReplyTo fallback (RFC-1, RFC-8)', () => {
         expect(itemText(item)).toBe('Hello there');
         expect(itemHtml(item, 'https://fb.example/')).toBe('<p>Hello there</p>');
         expect(toPost({...item, _source: {inReplyTo: 'https://fb.example/g/posts.json#p1'}}, 'https://fb.example/').description).toBe('<p>Hello there</p>');
-    });
-
-    test('the reply panel offers the line with the address, escaped', () => {
-        expect(replyFallbackHtml('https://fb.example/c.json#a&b"c'))
-            .toBe('<p class="without-extension-source-inreplyto">In reply to <a href="https://fb.example/c.json#a&amp;b&quot;c">https://fb.example/c.json#a&amp;b&quot;c</a></p>');
     });
 });

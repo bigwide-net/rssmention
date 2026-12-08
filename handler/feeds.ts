@@ -110,7 +110,10 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
     const what = parent?.title ? `"${parent.title}"` : parentGuid == postGuid ? 'a post' : 'a comment';
     // RFC-4: the feed's title for comments on a post, the parent's own title (if any) for replies to a comment.
     const feedTitle = parentGuid == postGuid ? space.name : parent?.title;
-    const inReplyTo = (f: FeedFormat) => ({ value: parentRef(config, space, parentGuid, f, external, meta?.archive), ...(feedTitle ? { feedTitle } : {}) });
+    // The web page of the post or comment, for the "In reply to …" line: a comment's or group post's link,
+    // or the link of a feed's post as last seen in its feed.
+    const url = parentGuid == postGuid && space.type == 'feed' ? meta?.externalUrl : parent?.url;
+    const inReplyTo = (f: FeedFormat) => ({ value: parentRef(config, space, parentGuid, f, external, meta?.archive), ...(feedTitle ? { feedTitle } : {}), ...(url ? { url } : {}) });
     const comments = meta && show != 'mentions' ? await readComments(space.path, parentGuid) : [];
     const mentions = meta && show != 'comments' && parentGuid == postGuid && space.type == 'feed' ? await readMentions(space.path, postGuid) : [];
     const items: ItemView[] = [

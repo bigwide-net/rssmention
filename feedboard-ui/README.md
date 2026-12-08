@@ -19,8 +19,7 @@ Posting works as everywhere in feedboard ([RFC-4](https://github.com/bigwide-net
 from the author's own feed, with a webmention. **Reply** and **New post** open a panel that recommends a
 feed reader that supports feedboard, like [Downread](https://downread.com/) (`READER` in `src/reply.ts`),
 and tells people to add the forum's `@host` there. Behind **Technical details**, for those who post from a
-feed of their own: the address to reply to (`inReplyTo` and the webmention's target), the "In reply to …"
-line to start the HTML with for readers without `inReplyTo` (RFC-1 "Fallback HTML") and the endpoint,
+feed of their own: the address to reply to (`inReplyTo` and the webmention's target) and the endpoint,
 each with a Copy button. The buttons appear only where the board accepts it (`_submissions.policies`), not
 on posts with `allowComments: false`, and not below `comments.maxDepth`.
 

@@ -7,6 +7,7 @@ import { whenIdle } from '../lib/queue';
 import { clearStatuses } from '../lib/status';
 import { readComments, readMentions, readPostMeta } from '../lib/storage';
 import { externalPostGuid } from '../lib/ids';
+import { escapeXml } from '../lib/render';
 import { ADMIN_TOKEN, BLOG_JSON, BLOG_XML, FeedItemSpec, jsonFeed, rssFeed, testConfig } from './helpers';
 
 const C = 'https://rm.example/comments/blog';
@@ -15,6 +16,8 @@ const BOB = 'https://bob.example/feed.json';
 const CAROL = 'https://carol.example/feed.xml';
 const POST_URL = 'https://blog.example/2026/11/post-42';
 const POST = externalPostGuid('blog', 'post-42');
+// The "In reply to …" line feedboard starts comments and mentions with (RFC-4): the blog post's link and the feed's title.
+const IN_REPLY = `<p class="without-extension-source-inreplyto">In reply to <a href="${POST_URL}">The Blog</a></p>`;
 
 describe('feedComments', () => {
     let cleanup: () => void;
@@ -107,7 +110,7 @@ describe('feedComments', () => {
             expect(res.body._submissions.policies.mentions).toBeUndefined();
             expect(res.body.items).toEqual([{
                 id: guid,
-                content_html: '<p>Comment c1</p>',
+                content_html: IN_REPLY + '<p>Comment c1</p>',
                 date_published: status.pubDate,
                 authors: [{ name: 'Bob' }],
                 _source: {
@@ -123,6 +126,9 @@ describe('feedComments', () => {
             const xml = (await request(app).get('/comments/blog/post/post-42.xml')).text;
             expect(xml).toContain(`<source:inReplyTo feedUrl="${BLOG_XML}" feedTitle="The Blog">${BLOG_XML}#post-42</source:inReplyTo>`);
             expect(xml).toContain(`<source:comments count="0" feedUrl="${C}/comment/${guid}.xml"/>`);
+            // RSS: the same line, at the start of the description; the Markdown has none
+            expect(xml).toContain(`<description>${escapeXml(IN_REPLY)}&lt;p&gt;Comment c1&lt;/p&gt;</description>`);
+            expect(xml).toContain('<source:markdown>Comment c1</source:markdown>');
         });
 
         it('accepts replies to comments in both kinds of replies feeds', async () => {
@@ -305,7 +311,7 @@ describe('feedComments', () => {
                 id: guid,
                 url: 'https://carol.example/2026/my-take',
                 title: 'My take on the blog post',
-                content_html: '<p><a href="https://carol.example/2026/my-take">My take on the blog post</a></p>',
+                content_html: IN_REPLY + '<p><a href="https://carol.example/2026/my-take">My take on the blog post</a></p>',
                 date_published: status.pubDate,
                 authors: [{ name: 'Carol' }],
                 _source: { about: expect.any(String), inReplyTo: { value: `${BLOG_JSON}#post-42`, feedUrl: BLOG_JSON, feedTitle: 'The Blog' } },
@@ -323,7 +329,7 @@ describe('feedComments', () => {
             const b = await publishMention({ guid: 'b', html: undefined, markdown: `See ${POST_URL} for details`, link: 'https://carol.example/b' });
             expect(b.status.status).toBe('success');
             const items = (await feed('/comments/blog/post/post-42.json')).items;
-            expect(items.find((i: any) => i.id == a.guid).content_html).toBe('<p><a href="https://carol.example/a">https://carol.example/a</a></p>');
+            expect(items.find((i: any) => i.id == a.guid).content_html).toBe(IN_REPLY + '<p><a href="https://carol.example/a">https://carol.example/a</a></p>');
         });
 
         it('rejects mentions without link, with a foreign link or without reference', async () => {

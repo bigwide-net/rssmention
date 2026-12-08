@@ -101,7 +101,7 @@ export function parseJsonFeed(text: string): JsonFeed | undefined {
     }
 }
 
-export const escapeHtml = (s: string) => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 
 /** The class of inReplyTo's fallback HTML (RFC-1 "Fallback HTML", RFC-8): the "In reply to …" line that
  *  replies start with, for readers without inReplyTo. */

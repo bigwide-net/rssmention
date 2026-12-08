@@ -93,9 +93,7 @@ describe('rendering', () => {
         expect(details.open).toBe(false);
         expect(details.querySelector('summary')!.textContent).toBe('Technical details');
         expect([...details.querySelectorAll<HTMLInputElement>('input')].map(i => i.value))
-            .toEqual([`${F}/comments.json#P000000001-fffff`,
-                `<p class="without-extension-source-inreplyto">In reply to <a href="${F}/comments.json#P000000001-fffff">${F}/comments.json#P000000001-fffff</a></p>`,
-                'https://fb.example/groups/g/comment']);
+            .toEqual([`${F}/comments.json#P000000001-fffff`, 'https://fb.example/groups/g/comment']);
         button.click();
         expect(el.querySelector('.fb-reply-panel')).toBeNull();
     });

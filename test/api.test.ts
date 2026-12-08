@@ -79,6 +79,9 @@ describe('feedboard API', () => {
     }
 
     const feed = async (path: string) => (await request(app).get(path)).body;
+    // The "In reply to …" line of a comment on a post without link (RFC-4: feedboard adds it).
+    const inReply = (post: string) =>
+        `<p class="without-extension-source-inreplyto">In reply to <a href="${G}/archive/posts.000000.json#${post}">Two Waves RSS Discussion</a></p>`;
 
     describe('posting to a group', () => {
         it('accepts a post, returns a status page and publishes it', async () => {
@@ -319,7 +322,7 @@ describe('feedboard API', () => {
             expect(comments.title).toBe('Two Waves RSS Discussion: replies to "Hello group"');
             expect(comments.items).toEqual([{
                 id: guid,
-                content_html: '<p>Comment c1</p>',
+                content_html: inReply(post) + '<p>Comment c1</p>',
                 date_published: expect.any(String),
                 authors: [{ name: 'Bob' }],
                 _source: {
@@ -355,6 +358,26 @@ describe('feedboard API', () => {
             expect(xml.text).toContain(`<source:inReplyTo feedUrl="${G}/comments/${post}/comments.xml">${G}/comments/${post}/comments.xml#${c1}</source:inReplyTo>`);
             const postXml = await request(app).get(`/groups/twowaves/comments/${post}/comments.xml`);
             expect(postXml.text).toContain(`<source:inReplyTo feedUrl="${G}/archive/posts.000000.xml" feedTitle="Two Waves RSS Discussion">${G}/archive/posts.000000.xml#${post}</source:inReplyTo>`);
+        });
+
+        it('starts comments with an "In reply to" line, linking the answered item\'s page; posts get none', async () => {
+            const post = await publishPost({ link: 'https://alice.example/p1', markdown: undefined, html: `<p class="without-extension-source-inreplyto">In reply to <a href="${G}/posts.xml">G</a></p><p>Hi</p>` });
+            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.json#${post}`, { link: 'https://bob.example/c1' })]) };
+            const c1 = (await submit(`${BOB}#c1`, `${G}/posts.json#${post}`)).guid;
+            const r1 = await publishComment('r1', `${G}/comments/${post}/comments.json#${c1}`);
+
+            const [p] = (await feed('/groups/twowaves/posts.json')).items;
+            expect(p.content_html).toBe('<p>Hi</p>');
+            expect((await request(app).get('/groups/twowaves/posts.xml')).text).not.toContain('without-extension-source-inreplyto');
+            const [c] = (await feed(`/groups/twowaves/comments/${post}/comments.json`)).items;
+            expect(c.content_html).toBe('<p class="without-extension-source-inreplyto">In reply to <a href="https://alice.example/p1">Two Waves RSS Discussion</a></p><p>Comment c1</p>');
+            expect(c._source.markdown).toBe('Comment c1');
+            // A comment without title: the address is the link text
+            const [r] = (await feed(`/groups/twowaves/comments/${post}/${c1}/comments.json`)).items;
+            expect(r.id).toBe(r1);
+            expect(r.content_html).toBe(`<p class="without-extension-source-inreplyto">In reply to <a href="https://bob.example/c1">${G}/comments/${post}/comments.json#${c1}</a></p><p>Comment r1</p>`);
+            const xml = (await request(app).get(`/groups/twowaves/comments/${post}/${c1}/comments.xml`)).text;
+            expect(xml).toContain(`<description>&lt;p class=&quot;without-extension-source-inreplyto&quot;&gt;In reply to &lt;a href=&quot;https://bob.example/c1&quot;&gt;${G}/comments/${post}/comments.xml#${c1}&lt;/a&gt;&lt;/p&gt;&lt;p&gt;Comment r1&lt;/p&gt;</description>`);
         });
 
         it('applies the comment rules', async () => {
@@ -425,11 +448,11 @@ describe('feedboard API', () => {
             const c1 = await publishComment('c1', `${G}/posts.json#${post}`);
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.json#${post}`, { markdown: 'Better' })]) };
             expect((await submit(`${BOB}#c1`, `${G}/posts.json#${post}`)).guid).toBe(c1);
-            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0].content_html).toBe('<p>Better</p>');
+            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0].content_html).toBe(inReply(post) + '<p>Better</p>');
 
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.json#${post}`, { markdown: '# Headline' })]) };
             expect((await submit(`${BOB}#c1`, `${G}/posts.json#${post}`)).status.code).toBe('forbidden-element');
-            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0].content_html).toBe('<p>Better</p>');
+            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0].content_html).toBe(inReply(post) + '<p>Better</p>');
             expect((await readPostMeta('groups/twowaves', post))?.total).toBe(1);
         });
 
@@ -592,7 +615,7 @@ describe('feedboard API', () => {
             const res = await request(app).put(`/groups/twowaves/admin/items/${c1}`).set(auth).send({ title: 'Removed', text: 'Removed by <admin>' });
             expect(res.status).toBe(200);
             const item = (await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0];
-            expect(item).toMatchObject({ id: c1, title: 'Removed', content_html: '<p>Removed by &lt;admin&gt;</p>', authors: [{ name: 'Admin' }] });
+            expect(item).toMatchObject({ id: c1, title: 'Removed', content_html: inReply(post) + '<p>Removed by &lt;admin&gt;</p>', authors: [{ name: 'Admin' }] });
             expect(item._source.markdown).toBeUndefined();
             expect(item._source.accounts).toBeUndefined();
         });

@@ -2,6 +2,7 @@
 // configuration (rm:submissions / _submissions), so clients can post without other knowledge.
 // Mentions are marked with _mention / rm:mention, which says how they are republished (always "link").
 import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } from './config';
+import { escapeHtml } from './content';
 import { SOURCE_ABOUT, StoredItem } from './storage';
 import { stripXmlInvalid } from './sanitize';
 import { commentUrl, FeedFormat, mentionUrl, withoutFragment } from './urls';
@@ -9,10 +10,24 @@ import { commentUrl, FeedFormat, mentionUrl, withoutFragment } from './urls';
 export const SOURCE_NS = 'http://source.scripting.com/';
 
 // The item a reply answers: its address, and the title of its feed (a post) or its own title (a comment).
+// `url`: its web page, if known, which the "In reply to …" line links instead of the address.
 export interface InReplyTo {
     value: string;
     feedTitle?: string;
+    url?: string;
 }
+
+/**
+ * The "In reply to …" line, the fallback HTML of inReplyTo (RFC-1, RFC-8), for readers without inReplyTo:
+ * linking `href`, with `text` (the feed's title, else the address) as the link text.
+ */
+export const replyFallbackHtml = (href: string, text: string) =>
+    `<p class="without-extension-source-inreplyto">In reply to <a href="${escapeHtml(href)}">${escapeHtml(text)}</a></p>`;
+
+// The body of a republished item: comments and mentions start with the "In reply to …" line, which
+// feedboard adds (RFC-4: clients don't send it, and submitted ones were removed). Posts have no inReplyTo.
+const itemHtml = (view: ItemView, ref: InReplyTo | undefined) =>
+    (ref ? replyFallbackHtml(ref.url ?? ref.value, ref.feedTitle ?? ref.value) : '') + view.item.content_html;
 
 export interface ItemView {
     item: StoredItem;
@@ -102,16 +117,15 @@ function jsonItem(view: ItemView) {
     const source: Record<string, any> = { about: SOURCE_ABOUT };
     if (_source?.markdown) source.markdown = _source.markdown;
     if (_source?.accounts) source.accounts = _source.accounts;
-    if (view.inReplyTo) {
-        const ref = view.inReplyTo('json');
-        source.inReplyTo = { value: ref.value, ...inReplyToFields(ref) };
-    }
+    const ref = view.inReplyTo?.('json');
+    if (ref) source.inReplyTo = { value: ref.value, ...inReplyToFields(ref) };
     const flags = commenting(view);
     if (view.comments)
         source.comments = { feedUrl: view.comments.feedUrl('json'), count: view.comments.count, ...(view.comments.total !== undefined ? { total: view.comments.total } : {}) };
     const index = _rssmention.index;
     return {
         ...item,
+        content_html: itemHtml(view, ref),
         _source: source,
         ...(index !== undefined ? { _archive: { index } } : {}),
         ...(Object.keys(flags).length ? { _commenting: { about: RSSMENTION_NS, ...flags } } : {}),
@@ -171,7 +185,7 @@ function rssItem(view: ItemView): string {
         el('guid', item.id, { isPermaLink: 'false' }),
         el('pubDate', new Date(item.date_published).toUTCString()),
         item.authors?.[0] ? el('dc:creator', item.authors[0].name) : '',
-        el('description', item.content_html),
+        el('description', itemHtml(view, ref)),
         item._source?.markdown ? el('source:markdown', item._source.markdown) : '',
         item._source?.accounts?.socialspec ? el('source:account', item._source.accounts.socialspec, { service: 'socialspec' }) : '',
         ref ? el('source:inReplyTo', ref.value, inReplyToFields(ref)) : '',

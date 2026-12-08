@@ -250,10 +250,14 @@ Domains that moderate nothing get `403`.
 Posts and comments never carry actions: `_actions` of submitted items is ignored, and elements with the
 class `without-extension-actions` (RFC-9's fallbacks) are removed from their HTML, with their content,
 without rejecting the submission. The same happens to the "In reply to …" line that replies carry for
-readers without `inReplyTo` (class `without-extension-source-inreplyto`, RFC-1 "Fallback HTML"): in the
-comment feeds every comment sits below what it answers, so republished items have no such line. Queue
-entries are shown outside their thread, so the queue adds one to each entry, for readers that don't
-know `inReplyTo`.
+readers without `inReplyTo` (class `without-extension-source-inreplyto`, RFC-1 "Fallback HTML"), before
+the content and its length are checked: it is not part of what the author wrote, and `minLength` and
+`maxLength` don't count it. Clients don't send it with comments, but a post from its author's regular
+feed may carry it. Instead, feedboard adds the line itself when it serves a comment or mention (RFC-4
+"What is republished"): the comment feeds start each item's `content_html` (RSS: `description`) with
+it, built from the `inReplyTo` they write, with `feedTitle` as the link text (else the address) and the
+answered post's or comment's `url` as the link (else the address). `_source.markdown` gets none, and
+neither do posts. The moderation queue adds the same line to its entries, except new posts.
 
 ## Mentions sent (RFC-11)
 
@@ -433,9 +437,7 @@ curl https://rm.example.org/groups/twowaves/posts.xml
 ```
 
 **2. Publish the item in her own feed.** `source:inReplyTo` is the group feed. The `socialspec` account
-must be the host name of her feed if `requireSocialSpec` is set. The HTML starts with an "In reply to …"
-line for the readers of her feed that don't know `inReplyTo` (RFC-1 "Fallback HTML"); feedboard removes
-it.
+must be the host name of her feed if `requireSocialSpec` is set.
 
 ```xml
 <rss version="2.0" xmlns:source="http://source.scripting.com/" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -449,9 +451,9 @@ it.
       <link>https://alice.example.com/2026/11/rss-social</link>
       <pubDate>Wed, 04 Nov 2026 10:00:00 GMT</pubDate>
       <dc:creator>Alice</dc:creator>
-      <description>&lt;p class="without-extension-source-inreplyto"&gt;In reply to &lt;a href="https://rm.example.org/groups/twowaves/posts.xml"&gt;Two Waves RSS Discussion&lt;/a&gt;&lt;/p&gt;&lt;p&gt;I think &lt;strong&gt;feeds&lt;/strong&gt; are all we need.&lt;/p&gt;</description>
+      <description>&lt;p&gt;I think &lt;strong&gt;feeds&lt;/strong&gt; are all we need.&lt;/p&gt;</description>
       <source:markdown>I think **feeds** are all we need.</source:markdown>
-      <source:inReplyTo feedTitle="Two Waves RSS Discussion">https://rm.example.org/groups/twowaves/posts.xml</source:inReplyTo>
+      <source:inReplyTo>https://rm.example.org/groups/twowaves/posts.xml</source:inReplyTo>
     </item>
   </channel>
 </rss>
@@ -470,10 +472,10 @@ The same item in JSON Feed:
     "url": "https://alice.example.com/2026/11/rss-social",
     "date_published": "2026-11-04T10:00:00Z",
     "authors": [{ "name": "Alice" }],
-    "content_html": "<p class=\"without-extension-source-inreplyto\">In reply to <a href=\"https://rm.example.org/groups/twowaves/posts.json\">Two Waves RSS Discussion</a></p><p>I think <strong>feeds</strong> are all we need.</p>",
+    "content_html": "<p>I think <strong>feeds</strong> are all we need.</p>",
     "_source": {
       "markdown": "I think **feeds** are all we need.",
-      "inReplyTo": { "value": "https://rm.example.org/groups/twowaves/posts.json", "feedTitle": "Two Waves RSS Discussion" }
+      "inReplyTo": "https://rm.example.org/groups/twowaves/posts.json"
     }
   }]
 }
@@ -550,7 +552,7 @@ of text, and 3 `<p>` plus 1 per 200. With `urlAutoLinking`, bare URLs become lin
 so this also works when `allowLinks` is off.
 
 Length: `maxLength` counts the characters of the submitted Markdown, or of the HTML if there is no
-Markdown. `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
+Markdown, without fallback HTML (`without-extension-actions`, `without-extension-source-inreplyto`). `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
 so markup doesn't count. A post that is only an image fails `minLength` unless it is set to 0.
 
 Characters: every string from the network is sanitized before use. Text (titles, author names,
@@ -647,13 +649,14 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `feedboard.exa
 
 A comment in `/groups/twowaves/comments/a8Kd03XpQz/comments.json` also has `_source.inReplyTo`, which
 points to its parent, with the feed that contains it and a title: the feed's title for a comment on a
-post, the parent's own title (if any) for a reply to a comment. It has no `title`, and `_commenting` only
-if its author asked for `notifyReplies: false`:
+post, the parent's own title (if any) for a reply to a comment. Its `content_html` starts with the
+"In reply to …" line built from it (see [Moderation](#moderation)). It has no `title`, and `_commenting`
+only if its author asked for `notifyReplies: false`:
 
 ```json
 {
   "id": "a8Kd03XpQz-k2m9x",
-  "content_html": "<p>Agreed, but discovery is hard.</p>",
+  "content_html": "<p class=\"without-extension-source-inreplyto\">In reply to <a href=\"https://alice.example.com/2026/11/rss-social\">Two Waves RSS Discussion</a></p><p>Agreed, but discovery is hard.</p>",
   "date_published": "2026-11-04T10:20:00.000Z",
   "authors": [{ "name": "Bob" }],
   "_source": {

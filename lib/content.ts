@@ -35,6 +35,8 @@ export const MAX_URL_LENGTH = 512;
 export const MAX_LINK_TEXT_LENGTH = 120;
 export const MAX_TITLE_LENGTH = 200;
 const MAX_CONSECUTIVE_BR = 2;
+// How much longer than maxLength submitted HTML may be because of fallback HTML, which doesn't count.
+const MAX_FALLBACK_LENGTH = 4000;
 
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 const linkify = new LinkifyIt().set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
@@ -63,10 +65,12 @@ const ALLOWED_CHILDREN: Record<string, string[]> = {
     table: ['thead', 'tbody', 'tr'], thead: ['tr'], tbody: ['tr'], tr: ['td', 'th'], ul: ['li'], ol: ['li'],
 };
 
-type Token =
+// `size`: the characters of the submitted HTML that the token was parsed from (tokenize() only).
+type Token = (
     | { type: 'open', name: string, attrs: Record<string, string> }
     | { type: 'close', name: string }
-    | { type: 'text', raw: string };
+    | { type: 'text', raw: string }
+) & { size?: number };
 
 const fail = (code: FailureCode, text: string): ContentFailure => ({ ok: false, code, text });
 
@@ -114,11 +118,11 @@ function tokenize(html: string): Token[] | ContentFailure {
     while (pos < html.length) {
         const lt = html.indexOf('<', pos);
         if (lt < 0) {
-            tokens.push({ type: 'text', raw: dropForbiddenRefs(html.substring(pos)) });
+            tokens.push({ type: 'text', raw: dropForbiddenRefs(html.substring(pos)), size: html.length - pos });
             break;
         }
         if (lt > pos)
-            tokens.push({ type: 'text', raw: dropForbiddenRefs(html.substring(pos, lt)) });
+            tokens.push({ type: 'text', raw: dropForbiddenRefs(html.substring(pos, lt)), size: lt - pos });
         const rest = html.substring(lt);
         if (rest.startsWith('<!--')) {
             const end = html.indexOf('-->', lt + 4);
@@ -128,7 +132,7 @@ function tokenize(html: string): Token[] | ContentFailure {
         }
         let m = CLOSE_TAG_RE.exec(rest);
         if (m) {
-            tokens.push({ type: 'close', name: m[1].toLowerCase() });
+            tokens.push({ type: 'close', name: m[1].toLowerCase(), size: m[0].length });
             pos = lt + m[0].length;
             continue;
         }
@@ -139,7 +143,7 @@ function tokenize(html: string): Token[] | ContentFailure {
         const attrs: Record<string, string> = {};
         for (const a of m[2].matchAll(ATTR_RE))
             attrs[a[1].toLowerCase()] = decodeEntities(a[2] ?? a[3] ?? a[4] ?? '');
-        tokens.push({ type: 'open', name, attrs });
+        tokens.push({ type: 'open', name, attrs, size: m[0].length });
         if (m[3]) {
             if (!VOID_ELEMENTS.has(name))
                 return fail('malformed-html', `<${name}/> must not be self-closing`);
@@ -229,9 +233,9 @@ const DROPPED_FALLBACK_CLASSES = ['without-extension-actions', 'without-extensio
  * Removes the fallback HTML (RFC-8) of RFC-9 actions (class `without-extension-actions`) and of
  * inReplyTo (RFC-1, class `without-extension-source-inreplyto`) with its content.
  * Posts and comments carry no actions: whatever a submission says about actions would be misleading on
- * this site, so it is dropped silently. The "In reply to …" line is for readers of the author's feed
- * without inReplyTo: here the comment sits below what it answers, and the republished item carries
- * inReplyTo itself.
+ * this site, so it is dropped silently. The "In reply to …" line is not part of what the author wrote:
+ * it is removed before the content and its length are checked, and the comment feeds add their own
+ * (render.ts, RFC-4 "What is republished").
  */
 function dropFallbacks(tokens: Token[]): Token[] {
     const out: Token[] = [];
@@ -338,13 +342,25 @@ export function processContent(input: ContentInput, rules: SubmissionRules, kind
     const source = md ?? input.html?.trim() ?? input.text?.trim();
     if (!source)
         return fail('empty-content', `${kind} has no content`);
-    if (source.length > rules.maxLength)
-        return fail('too-long', `${kind} limit of ${rules.maxLength} characters exceeded: ${source.length} characters in ${kind.toLowerCase()}`);
-    const html = md !== undefined ? markdownToHtml(md) : input.html?.trim() ? input.html.trim() : textToHtml(source);
+    const fromHtml = md === undefined && !!input.html?.trim();
+    const tooLong = (length: number) =>
+        fail('too-long', `${kind} limit of ${rules.maxLength} characters exceeded: ${length} characters in ${kind.toLowerCase()}`);
+    // maxLength counts the submitted form (RFC-5) without fallback HTML (RFC-4), so only HTML with a
+    // fallback may be longer here, by a bounded amount.
+    const mayShrink = fromHtml && source.includes('without-extension-') && source.length <= rules.maxLength + MAX_FALLBACK_LENGTH;
+    if (source.length > rules.maxLength && !mayShrink)
+        return tooLong(source.length);
+    const html = md !== undefined ? markdownToHtml(md) : fromHtml ? source : textToHtml(source);
 
     const tokens = tokenize(html);
     if (!Array.isArray(tokens)) return tokens;
-    const validated = validateTokens(dropFallbacks(tokens), rules);
+    const kept = dropFallbacks(tokens);
+    if (mayShrink) {
+        const size = (ts: Token[]) => ts.reduce((n, t) => n + (t.size ?? 0), 0);
+        const length = source.length - size(tokens) + size(kept);
+        if (length > rules.maxLength) return tooLong(length);
+    }
+    const validated = validateTokens(kept, rules);
     if (!Array.isArray(validated)) return validated;
     let result = collapseBreaks(validated);
     const formatFailure = checkFormatting(result);

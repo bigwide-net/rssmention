@@ -151,8 +151,12 @@ function submissions(board) {
     };
 }
 
-/** Writes the replies feed of `parentGuid` and returns the number of replies at all levels. */
-function writeReplies(board, postGuid, parentGuid, parentTitle, specs, h0) {
+/** The "In reply to …" line that feedboard starts comments with (RFC-1 fallback HTML, RFC-4). */
+const inReplyLine = (href, text) =>
+    `<p class="without-extension-source-inreplyto">In reply to <a href="${escape(href).replace(/"/g, '&quot;')}">${escape(text)}</a></p>`;
+
+/** Writes the replies feed of `parentGuid` (whose page is `parentUrl`) and returns the number of replies at all levels. */
+function writeReplies(board, postGuid, parentGuid, parentTitle, parentUrl, specs, h0) {
     const sub = parentGuid == postGuid ? '' : `/${parentGuid}`;
     const feedUrl = `${BASE}/groups/${board.id}/comments/${postGuid}${sub}/comments.json`;
     let total = 0;
@@ -161,11 +165,13 @@ function writeReplies(board, postGuid, parentGuid, parentTitle, specs, h0) {
         const a = author(by);
         const h = h0 - (i + 1) * (1 + rand(5));
         const count = replies.length;
-        total += 1 + writeReplies(board, postGuid, guid, undefined, replies, h);
+        const url = `${a.home}/comments/${guid.slice(-5)}`;
+        total += 1 + writeReplies(board, postGuid, guid, undefined, url, replies, h);
+        const parentFeed = parentGuid == postGuid ? `${BASE}/groups/${board.id}/posts.json` : parentFeedOf(board, postGuid, parentGuid);
         return {
             id: guid,
-            url: `${a.home}/comments/${guid.slice(-5)}`,
-            content_html: html(md),
+            url,
+            content_html: inReplyLine(parentUrl, parentTitle ?? `${parentFeed}#${parentGuid}`) + html(md),
             date_published: hoursAgo(Math.max(h, 0.2)),
             authors: a.authors,
             _source: {
@@ -201,7 +207,7 @@ for (const board of BOARDS) {
     const items = board.threads.map((t, index) => {
         const guid = postGuid();
         const a = author(t.by);
-        const total = writeReplies(board, guid, guid, t.title ?? board.name, t.comments, t.h);
+        const total = writeReplies(board, guid, guid, t.title ?? board.name, `${a.home}/posts/${index + 1}`, t.comments, t.h);
         return {
             id: guid,
             url: `${a.home}/posts/${index + 1}`,

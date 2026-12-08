@@ -51,6 +51,17 @@ describe('processContent()', () => {
             expect(ok({ html: '<p class="Without-Extension-Source-InReplyTo">In reply to G</p><p>Hello there</p>' })).toContain('In reply to G');
         });
 
+        it('does not count it for maxLength', () => {
+            const max = { ...rules, maxLength: 20 };
+            const fallback = '<p class="without-extension-source-inreplyto">In reply to <a href="https://g.example/posts.json#p1">Group</a></p>';
+            expect(ok({ html: fallback + '<p>Hello there</p>' }, max)).toBe('<p>Hello there</p>');
+            expect(failure({ html: fallback + '<p>Hello there, too long</p>' }, max))
+                .toEqual({ ok: false, code: 'too-long', text: 'Post limit of 20 characters exceeded: 28 characters in post' });
+            // Without a fallback, or far too long, it fails before parsing
+            expect(failure({ html: '<p>Hello there, too long</p>' }, max).code).toBe('too-long');
+            expect(failure({ html: fallback + '<p>' + 'a'.repeat(5000) + '</p>' }, max).code).toBe('too-long');
+        });
+
         it('does not count it for minLength', () => {
             expect(processContent({ html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://g.example/">A long feed title</a></p><p>Hi</p>' },
                 { ...rules, minLength: 10 })).toMatchObject({ ok: false, code: 'too-short' });
