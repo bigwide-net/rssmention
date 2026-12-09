@@ -23,6 +23,8 @@ export interface SubmissionRules {
     title: TitleRule;
     allowEdit: boolean;
     allowDelete: boolean;
+    // posts of groups only: only the group's moderators (and the global ones) may post (RFC-4 restricted).
+    restricted?: boolean;
 }
 
 export interface CommentRules extends SubmissionRules {
@@ -194,7 +196,7 @@ const COMMENT_DEFAULTS = { commentLimit: 1000, maxDepth: 5 };
 const FEED_COMMENT_DEFAULTS: Partial<CommentRules> = { ...COMMENT_DEFAULTS, title: 'none', requireSocialSpec: true };
 
 const BOOLEAN_RULES = ['urlAutoLinking', 'allowStyle', 'allowLinks', 'allowCode', 'allowQuote', 'allowImages', 'allowTables',
-    'allowLists', 'allowHeadlines', 'requireSocialSpec', 'allowEdit', 'allowDelete'];
+    'allowLists', 'allowHeadlines', 'requireSocialSpec', 'allowEdit', 'allowDelete', 'restricted'];
 const NUMBER_RULES = ['minLength', 'maxLength', 'commentLimit', 'maxDepth'];
 
 export class ConfigError extends Error {}
@@ -333,7 +335,12 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
         if (key in general || key in posts)
             throw new ConfigError(`${where}: ${key} is only allowed in submissionRules.comments` +
                 (key == 'commentLimit' ? '; it limits the comments per post, on all levels' : ''));
+    if ('restricted' in general || 'restricted' in comments)
+        throw new ConfigError(`${where}: restricted is only allowed in submissionRules.posts`);
     const postRules: SubmissionRules = { ...GENERAL_DEFAULTS, ...general, ...posts };
+    // Only a domain can be a moderator: restricted posts need the socialspec account (RFC-4).
+    if (postRules.restricted) postRules.requireSocialSpec = true;
+    else delete postRules.restricted;
     const commentRules = { ...GENERAL_DEFAULTS, ...COMMENT_DEFAULTS, ...general, ...comments } as CommentRules;
     checkMinMax(where, 'posts', postRules);
     checkMinMax(where, 'comments', commentRules);
@@ -364,6 +371,8 @@ function parseFeedComments(id: string, raw: any): SpaceConfig {
     const general = checkRules(`${where}.submissionRules.general`, rules.general);
     const commentsDisabled = rules.comments === false;
     const comments = checkRules(`${where}.submissionRules.comments`, commentsDisabled ? undefined : rules.comments);
+    if ('restricted' in general || 'restricted' in comments)
+        throw new ConfigError(`${where}: restricted is only allowed in the posts of groups`);
     if ('maxDepth' in general)
         throw new ConfigError(`${where}: maxDepth is only allowed in submissionRules.comments`);
     if ('commentLimit' in general)
@@ -565,6 +574,11 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
 
 export function loadConfig(file = process.env.FEEDBOARD_CONFIG || './feedboard.json5'): Config {
     return parseConfig(readFileSync(file, 'utf8'), process.env, path.dirname(file));
+}
+
+/** Whether the domain `host` may moderate `space`, as one of its moderators or a global one. */
+export function isModerator(space: SpaceConfig, host: string): boolean {
+    return space.moderators.includes(host) || getConfig().moderators.includes(host);
 }
 
 // The active configuration. Set once at startup (or by tests).

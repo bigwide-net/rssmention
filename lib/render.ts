@@ -69,7 +69,7 @@ export interface FeedView {
 export const ARCHIVE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md';
 
 const POLICY_KEYS: (keyof CommentRules)[] = ['minLength', 'maxLength', 'urlAutoLinking', 'allowStyle', 'allowLinks', 'allowCode', 'allowQuote',
-    'allowImages', 'allowTables', 'allowLists', 'allowHeadlines', 'requireSocialSpec', 'title', 'allowEdit', 'allowDelete', 'commentLimit', 'maxDepth'];
+    'allowImages', 'allowTables', 'allowLists', 'allowHeadlines', 'requireSocialSpec', 'title', 'allowEdit', 'allowDelete', 'restricted', 'commentLimit', 'maxDepth'];
 
 export function policies(rules: SubmissionRules | CommentRules): Record<string, string | number | boolean> {
     const result: Record<string, string | number | boolean> = {};

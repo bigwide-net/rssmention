@@ -659,4 +659,26 @@ describe('feedboard API', () => {
             expect(posts._submissions.policies).toEqual({ comments: expect.any(Object) });
         });
     });
+
+    describe('groups with restricted posts', () => {
+        beforeEach(() => setup({ submissionRules: { posts: { restricted: true } }, moderators: ['alice.example'] }));
+
+        it('takes posts from the moderators only, and comments from everybody', async () => {
+            sources[BOB] = { status: 200, body: jsonFeed([bobComment('b1', `${G}/posts.json`, { title: 'Mine' })]) };
+            const rejected = await comment(BOB, `${G}/posts.json`);
+            expect(rejected.status).toBe(400);
+            expect(rejected.body.message).toBe('Only some authors can post to Two Waves RSS Discussion');
+            const post = await publishPost();
+            await publishComment('c1', `${G}/posts.xml#${post}`);
+            expect((await feed('/groups/twowaves/posts.json')).items[0]._source.comments).toMatchObject({ count: 1 });
+        });
+
+        it('announces the rule in the posts policy, with requireSocialSpec', async () => {
+            const posts = await feed('/groups/twowaves/posts.json');
+            expect(posts._submissions.policies.posts).toMatchObject({ restricted: true, requireSocialSpec: true });
+            expect(posts._submissions.policies.comments.restricted).toBeUndefined();
+            const xml = (await request(app).get('/groups/twowaves/posts.xml')).text;
+            expect(xml).toMatch(/<rm:policies type="posts" [^>]*requireSocialSpec="true"[^>]*restricted="true"/);
+        });
+    });
 });

@@ -3,7 +3,7 @@
 // the feeds of its groups (RFC-7), so that clients find all of them from the domain alone. Optionally,
 // /index.md is its home page and /icon.<ext> its avatar. With config.ui, the host also serves the web
 // interface, feedboard-ui, at / and /p/*.
-import { ForumConfig, forumHost, getConfig, ImageFile, UiConfig } from '../lib/config';
+import { ForumConfig, forumHost, getConfig, ImageFile, SpaceConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
@@ -15,6 +15,9 @@ export const FEED_REL = NS + 'feed';
 export const PAGES_REL = NS + 'webpup-pages';
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
 export const ACCESS_PROP = NS + 'access';
+// Who may post to a feed, and how (RFC-4 "Announcing in host-meta.json").
+const POSTING_PROP = NS + 'posting';
+const POSTING_VIA_PROP = NS + 'posting-via';
 
 // The files change only with the config, i.e. on a restart.
 const CACHE_CONTROL = 'public, max-age=300';
@@ -70,20 +73,25 @@ function setFileHeaders(event: IncomingHttpRequest) {
     };
 }
 
-/** The forum's host-meta.json; `origin` is where its files are (its host). It lists the groups' posts feeds
- *  and, as RFC-10 `restricted` feeds, their moderation queues and the combined queue. */
+/** The forum's host-meta.json; `origin` is where its files are (its host). It lists the groups' posts feeds,
+ *  with who may post (RFC-4 `posting`), and, as RFC-10 `restricted` feeds, their moderation queues and the
+ *  combined queue. */
 export function hostMeta(forum: ForumConfig, origin: string) {
     const config = getConfig();
     const properties: Record<string, string> = { [NS + 'title']: forum.name };
     if (forum.description) properties[NS + 'summary'] = forum.description;
     if (forum.avatar) properties[NS + 'avatar'] = `${origin}/icon.${forum.avatar.ext}`;
     const groups = forum.groups.map(id => config.groups[id]);
-    const feed = (href: string, title: string, access?: string) =>
-        ({ rel: FEED_REL, type: 'application/feed+json', href, titles: { default: title }, ...access && { properties: { [ACCESS_PROP]: access } } });
-    const links: object[] = groups.map(group => feed(postsFeedUrl(config, group, 'json'), group.name));
+    const feed = (href: string, title: string, props?: Record<string, string>) =>
+        ({ rel: FEED_REL, type: 'application/feed+json', href, titles: { default: title }, ...props && { properties: props } });
+    // Groups that accept posts: from everybody, or only from their moderators (RFC-4 restricted), by RFC-4 submissions.
+    const posting = (group: SpaceConfig) => group.acceptPosts
+        ? { [POSTING_PROP]: group.posts.restricted ? 'restricted' : 'open', [POSTING_VIA_PROP]: 'feed-submissions' } : undefined;
+    const links: object[] = groups.map(group => feed(postsFeedUrl(config, group, 'json'), group.name, posting(group)));
     // The moderation queues, for moderators only (RFC-10 `restricted`): each group's, and the combined one.
-    links.push(...groups.map(group => feed(queueUrl(config, group), `${group.name}: moderation queue`, 'restricted')),
-        feed(combinedQueueUrl(config), 'All moderation queues', 'restricted'));
+    const restricted = { [ACCESS_PROP]: 'restricted' };
+    links.push(...groups.map(group => feed(queueUrl(config, group), `${group.name}: moderation queue`, restricted)),
+        feed(combinedQueueUrl(config), 'All moderation queues', restricted));
     if (forum.homepage)
         links.push({ rel: PAGES_REL, type: 'text/markdown', href: `${origin}/index.md`, properties: { [HOMEPAGE_PROP]: 'true' } });
     return { properties, links };

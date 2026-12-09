@@ -10,8 +10,9 @@ import { ConfigError, loadConfig, parseConfig, setConfig } from '../lib/config';
 const group = (name: string) => ({ name, topic: 't', adminToken: 'abcdefghijklmn' });
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const FEED = 'https://bigwide.net/ns/feed';
-const feedLink = (id: string, name: string) =>
-    ({ rel: FEED, type: 'application/feed+json', href: `https://rm.example/groups/${id}/posts.json`, titles: { default: name } });
+const feedLink = (id: string, name: string, posting = 'open') =>
+    ({ rel: FEED, type: 'application/feed+json', href: `https://rm.example/groups/${id}/posts.json`, titles: { default: name },
+        properties: { 'https://bigwide.net/ns/posting': posting, 'https://bigwide.net/ns/posting-via': 'feed-submissions' } });
 const restricted = (href: string, title: string) =>
     ({ rel: FEED, type: 'application/feed+json', href, titles: { default: title }, properties: { 'https://bigwide.net/ns/access': 'restricted' } });
 const queueLink = (id: string, name: string) => restricted(`https://rm.example/groups/${id}/queue.json`, `${name}: moderation queue`);
@@ -116,6 +117,20 @@ describe('forums', () => {
             const b = await hostMeta({ Host: 'B.example:443' }).expect(200);
             expect(b.body).toEqual({ properties: { 'https://bigwide.net/ns/title': 'Forum B' }, links: [feedLink('c', 'Group C'), queueLink('c', 'Group C'), COMBINED_QUEUE] });
             await hostMeta({ Host: 'c.example' }).expect(404);
+        });
+
+        it('says who may post to each group (RFC-4 posting): everybody, the moderators, or nobody', async () => {
+            setConfig(parse([{ host: 'a.example', name: 'Forum A' }], { groups: {
+                a: group('Group A'),
+                b: { ...group('Group B'), submissionRules: { posts: { restricted: true } } },
+                c: { ...group('Group C'), submissionRules: { posts: false } },
+            } }));
+            const links = (await hostMeta({ Host: 'a.example' }).expect(200)).body.links;
+            expect(links.slice(0, 3)).toEqual([
+                feedLink('a', 'Group A'),
+                feedLink('b', 'Group B', 'restricted'),
+                { rel: FEED, type: 'application/feed+json', href: 'https://rm.example/groups/c/posts.json', titles: { default: 'Group C' } },
+            ]);
         });
 
         it('behind Cloudflare: the Host header and CF-Visitor\'s scheme, never X-Forwarded-Host', async () => {

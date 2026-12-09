@@ -133,6 +133,15 @@ describe('parseConfig()', () => {
         expect(parseConfig(minimal({ submissionRules: { posts: false } }), {}).groups.g).toMatchObject({ acceptPosts: false, comments: { commentLimit: 1000 } });
     });
 
+    it('parses restricted posts, which need the socialspec account', () => {
+        const g = parseConfig(minimal({ submissionRules: { general: { requireSocialSpec: false }, posts: { restricted: true } } }), {}).groups.g;
+        expect(g.posts).toMatchObject({ restricted: true, requireSocialSpec: true });
+        expect(g.comments.restricted).toBeUndefined();
+        expect(parseConfig(minimal({ submissionRules: { posts: { restricted: false } } }), {}).groups.g.posts.restricted).toBeUndefined();
+        expect(() => parseConfig(minimal({ submissionRules: { comments: { restricted: true } } }), {})).toThrow(/restricted is only allowed in submissionRules.posts/);
+        expect(() => parseConfig(minimal({ submissionRules: { posts: { restricted: 'yes' } } }), {})).toThrow(/restricted must be a boolean/);
+    });
+
     describe('feedComments', () => {
         const feedConfig = (feed: any = {}, top: any = {}) => JSON.stringify({
             baseUrl: 'https://rm.example/',

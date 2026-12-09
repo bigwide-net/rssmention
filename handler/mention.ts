@@ -3,7 +3,7 @@
 //   POST /comments/:feed/mention                           mentions of a post of the feed, republished as a link
 // Synchronous checks reject bad requests with 400; accepted submissions get 201 with a status page in
 // Location and are processed asynchronously, one at a time.
-import { getConfig, SpaceConfig } from '../lib/config';
+import { getConfig, isModerator, SpaceConfig } from '../lib/config';
 import { InvalidRequestError, NotFoundError } from '../lib/exceptions';
 import { checkSourceUrl } from '../lib/fetch';
 import { depthOf, newCommentGuid, newPostGuid, parentGuidOf, postGuidOf } from '../lib/ids';
@@ -55,15 +55,18 @@ async function newGuid(space: SpaceConfig, target: Target): Promise<string> {
     throw new Error('Could not create a unique guid');
 }
 
-// Checks that the target exists and accepts a new post, comment or mention. For posts of a
+// Checks that the target exists and accepts a new post, comment or mention from `source`. For posts of a
 // feedComments space, the feed is fetched to check that the post exists and allows comments; its
 // metadata is created on the first reply and its link kept up to date.
-async function checkTarget(space: SpaceConfig, target: Target, mention: boolean): Promise<void> {
+async function checkTarget(space: SpaceConfig, target: Target, mention: boolean, source: string): Promise<void> {
     if (mention && target.kind != 'post')
         throw new InvalidRequestError('Mentions can only refer to posts of the feed');
     if (target.kind == 'group') {
         if (!space.acceptPosts)
             throw new InvalidRequestError('This group does not accept new posts');
+        // RFC-4 restricted: the author feed's host is the author's domain (requireSocialSpec).
+        if (space.posts.restricted && !isModerator(space, new URL(source).hostname))
+            throw new InvalidRequestError(`Only some authors can post to ${space.name}`);
         return;
     }
     const postGuid = postGuidOf(target.guid);
@@ -142,7 +145,7 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
             throw new InvalidRequestError('An edited submission must keep its target');
         guid = existing;
     } else {
-        await checkTarget(space, parsedTarget, mention);
+        await checkTarget(space, parsedTarget, mention, source);
         guid = await newGuid(space, parsedTarget);
         if (parsedTarget.kind != 'group' && depthOf(guid) > space.comments.maxDepth)
             throw new InvalidRequestError('Maximum comment depth reached');
