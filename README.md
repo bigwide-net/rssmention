@@ -41,8 +41,8 @@ npm test
 
 `bin/feedboard-control.sh install` builds feedboard, checks the config and installs it as a systemd
 service on a server over SSH. Copy `deploy.example.json5` to `deploy.json5` and fill in the
-host, directories, config file and secret files. The forums' avatars and home pages are uploaded with the
-config; they must be below its directory. `restart`, `status` and `logs` control the running
+host, directories, config file and secret files. The forums' avatars and home pages and the groups' icons
+are uploaded with the config; they must be below its directory. `restart`, `status` and `logs` control the running
 service.
 
 ## Groups and feed comments
@@ -50,9 +50,17 @@ service.
 The config has two kinds of targets:
 
 - **Discussion groups** (`groups`): the group has its own posts feed. Anyone can post, and comment on
-  posts. With `submissionRules: { posts: false }`, the posts are created by the admin only.
+  posts. With `submissionRules: { posts: { restricted: true } }`, only the group's moderators (and the
+  global ones) may post, e.g. for announcements; others get `400`, and comments stay open to everybody. The
+  posts policy then announces `restricted: true` and `requireSocialSpec: true` ([RFC-4 restricted
+  submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#restricted-submissions)).
+  With `submissionRules: { posts: false }`, the group accepts no posts at all.
   `comments.commentLimit` (default 1000) limits the comments per post, on all levels. Every post stays
-  in an [archive](#archives) forever.
+  in an [archive](#archives) forever. `icon` (optional) names an image file, relative to the config file
+  (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`, square). It is served at
+  `/groups/<group>/icon.<ext>` and is the icon of the group's feeds (JSON Feed `icon` and `favicon`, RSS
+  `<image>`), its posts feed, comment feeds and moderation queue. Without it, they have the avatar of the
+  group's [forum](#forums), if it has one.
 - **Comments for a feed** (`feedComments`): the posts live in a feed published elsewhere, for example a
   existing blog.
   feedboard hosts the replies to its posts. `feeds` lists the feed's URLs, e.g. its RSS and its JSON
@@ -134,7 +142,11 @@ are read at startup. On each forum's host, feedboard serves:
   of RFC-6 (`https://bigwide.net/ns/title`, `…/summary`, `…/avatar`), and the JSON Feeds of its groups'
   posts in their order, with the link relation `https://bigwide.net/ns/feed` of
   [RFC-7](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md#registering-feeds-in-host-metajson)
-  and the group's name as the title. After them, for moderators, the groups' [moderation queues](#moderation)
+  and the group's name as the title. Groups that accept posts say so with the link properties
+  `https://bigwide.net/ns/posting` (`open`, or `restricted` for groups where only the moderators post) and
+  `https://bigwide.net/ns/posting-via` (`feed-submissions`) of
+  [RFC-4](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#announcing-in-host-metajson).
+  After them, for moderators, the groups' [moderation queues](#moderation)
   ("<group>: moderation queue") and the combined queue ("All moderation queues"), each with
   `"properties": {"https://bigwide.net/ns/access": "restricted"}` as
   [RFC-10](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md#announcing-a-feed)
@@ -334,6 +346,7 @@ Groups, below `/groups/<group>`:
 | Method & path | |
 |---|---|
 | `GET /posts.(json\|xml)` | the group feed: the latest 50 posts |
+| `GET /icon.<ext>` | the group's icon, if configured (`icon`) |
 | `GET /archive/posts.<number>.(json\|xml)` | the archives of the posts, see [Archives](#archives) |
 | `POST /comment` | webmention endpoint for posts and comments (`source`, `target`; form-encoded or JSON) |
 | `GET /comments/<post>/comments.(json\|xml)` | direct replies to a post |

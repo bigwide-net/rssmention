@@ -3,11 +3,12 @@
 // the feeds of its groups (RFC-7), so that clients find all of them from the domain alone. Optionally,
 // /index.md is its home page and /icon.<ext> its avatar. With config.ui, the host also serves the web
 // interface, feedboard-ui, at / and /p/*.
-import { ForumConfig, forumHost, getConfig, UiConfig } from '../lib/config';
+import { ForumConfig, forumHost, getConfig, ImageFile, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { combinedQueueUrl, postsFeedUrl, queueUrl } from '../lib/urls';
+import { getSpace } from './mention';
 
 export const NS = 'https://bigwide.net/ns/';
 export const FEED_REL = NS + 'feed';
@@ -102,11 +103,21 @@ export async function forumHomepageHandler(_log: LogContext, event: IncomingHttp
     return new RawResponse(homepage, 'text/markdown; charset=utf-8');
 }
 
-export async function forumIconHandler(_log: LogContext, event: IncomingHttpRequest) {
-    const { avatar } = getForum(event).forum;
-    if (!avatar || event.pathParameters.ext != avatar.ext) throw new NotFoundError('Not found');
+// An image of the config (`file`) for `ext`, the extension in the request.
+function imageResponse(event: IncomingHttpRequest, file: ImageFile | undefined): RawResponse {
+    if (!file || event.pathParameters.ext != file.ext) throw new NotFoundError('Not found');
     setFileHeaders(event);
-    return new RawResponse(avatar.data, avatar.contentType);
+    return new RawResponse(file.data, file.contentType);
+}
+
+export async function forumIconHandler(_log: LogContext, event: IncomingHttpRequest) {
+    return imageResponse(event, getForum(event).forum.avatar);
+}
+
+// GET /groups/:group/icon.<ext>: the icon of the group's feeds (config `icon`).
+export async function groupIconHandler(_log: LogContext, event: IncomingHttpRequest) {
+    const space = getSpace(event);
+    return imageResponse(event, space.type == 'group' ? space.icon : undefined);
 }
 
 // ---- The web interface (config.ui): feedboard-ui on every forum's host ----

@@ -13,7 +13,7 @@ import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, fee
 import {
     approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
 } from './handler/admin';
-import { forumHomepageHandler, forumIconHandler, forumPageHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
+import { forumHomepageHandler, forumIconHandler, forumPageHandler, groupIconHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
 import { hubGetHandler, hubHandler, hubPublishHandler } from './handler/websub';
 import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
@@ -101,6 +101,7 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.post('/websub', wrapHandlerExpress(hubHandler));
     app.get('/websub', wrapHandlerExpress(hubGetHandler));
 
+    app.get('/groups/:group/icon.:ext', wrapHandlerExpress(groupIconHandler));
     app.get('/groups/:group/posts.json', wrapHandlerExpress(postsFeedHandler('json')));
     app.get('/groups/:group/posts.xml', wrapHandlerExpress(postsFeedHandler('xml')));
     app.get('/groups/:group/archive/:file', wrapHandlerExpress(archiveFeedHandler));

@@ -92,6 +92,9 @@ export interface SpaceConfig {
     moderation: ModerationConfig;
     // Hosts of the domains that may moderate the space (RFC-10 identity tokens), besides the global ones.
     moderators: string[];
+    // groups only: the icon of the group's feeds, served at /groups/<id>/icon.<ext>. Without, the feeds have
+    // the avatar of the group's forum.
+    icon?: ImageFile;
 }
 
 // An image file, read at startup.
@@ -314,10 +317,11 @@ function commonFields(where: string, raw: any, keys: string[]) {
     };
 }
 
-function parseGroup(id: string, raw: any): SpaceConfig {
+function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     const where = `groups.${id}`;
     checkId(where, id, 'group');
-    const { rules, ...common } = commonFields(where, raw, COMMON_KEYS);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'icon']);
+    const icon = parseImage(`${where}.icon`, raw.icon, baseDir);
     for (const key of Object.keys(rules))
         if (!['general', 'posts', 'comments'].includes(key))
             throw new ConfigError(`${where}.submissionRules: unknown key ${key}`);
@@ -344,6 +348,7 @@ function parseGroup(id: string, raw: any): SpaceConfig {
         acceptMentions: false,
         posts: postRules,
         comments: commentRules,
+        ...(icon ? { icon } : {}),
     };
 }
 
@@ -428,6 +433,15 @@ function readConfigFile(where: string, file: string, baseDir: string): Buffer {
     }
 }
 
+// An optional image file of the config, e.g. a forum's avatar.
+function parseImage(where: string, raw: any, baseDir: string): ImageFile | undefined {
+    const file = requireString(where, raw, true);
+    if (!file) return undefined;
+    const ext = path.extname(file).slice(1).toLowerCase();
+    if (!IMAGE_TYPES[ext]) throw new ConfigError(`${where} must be an image file (${Object.keys(IMAGE_TYPES).join(', ')})`);
+    return { ext, contentType: IMAGE_TYPES[ext], data: readConfigFile(where, file, baseDir) };
+}
+
 /** A forum's host: a host name without scheme, port or path, lower-case and in ASCII form; '*' stays. */
 export function forumHost(host: string): string | undefined {
     if (host == '*') return host;
@@ -449,13 +463,7 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         if (typeof id != 'string' || !groups[id]) throw new ConfigError(`${where}.groups[${i}]: unknown group ${id}`);
         if (ids.indexOf(id) != i) throw new ConfigError(`${where}.groups: ${id} is listed twice`);
     });
-    const avatarFile = requireString(`${where}.avatar`, raw.avatar, true);
-    let avatar: ImageFile | undefined;
-    if (avatarFile) {
-        const ext = path.extname(avatarFile).slice(1).toLowerCase();
-        if (!IMAGE_TYPES[ext]) throw new ConfigError(`${where}.avatar must be an image file (${Object.keys(IMAGE_TYPES).join(', ')})`);
-        avatar = { ext, contentType: IMAGE_TYPES[ext], data: readConfigFile(`${where}.avatar`, avatarFile, baseDir) };
-    }
+    const avatar = parseImage(`${where}.avatar`, raw.avatar, baseDir);
     const homepageFile = requireString(`${where}.homepage`, raw.homepage, true);
     const themeFile = requireString(`${where}.theme`, raw.theme, true);
     if (themeFile && path.extname(themeFile).toLowerCase() != '.css') throw new ConfigError(`${where}.theme must be a CSS file`);
@@ -517,7 +525,7 @@ function parseForums(raw: any, groups: Record<string, SpaceConfig>, baseDir: str
 
 /**
  * Parses the config. `baseDir` is the directory that the files named in the config (the forums' avatar
- * and homepage) are relative to, normally the config file's directory.
+ * and homepage, the groups' icons) are relative to, normally the config file's directory.
  */
 export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, baseDir = '.'): Config {
     let raw: any;
@@ -535,7 +543,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     }
     if (parsedBase.protocol != 'http:' && parsedBase.protocol != 'https:')
         throw new ConfigError('baseUrl must be a http(s) URL');
-    const groups = parseSection(raw.groups, 'groups', parseGroup);
+    const groups = parseSection(raw.groups, 'groups', (id, entry) => parseGroup(id, entry, baseDir));
     const feedComments = parseSection(raw.feedComments, 'feedComments', parseFeedComments);
     if (!Object.keys(groups).length && !Object.keys(feedComments).length)
         throw new ConfigError('At least one group or feedComments entry must be configured');

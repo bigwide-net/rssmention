@@ -154,6 +154,30 @@ describe('forums', () => {
             await request(app()).get('/icon.png').set('Host', 'b.example').expect(404);
         });
 
+        it('gives the group feeds the group\'s icon, served at /groups/<id>/icon.<ext>, else the forum\'s avatar', async () => {
+            writeFileSync(path.join(dir, 'b.svg'), '<svg/>');
+            setConfig(parse(TWO, { varDir: dir, groups: { a: group('Group A'), b: { ...group('Group B'), icon: 'b.svg' }, c: group('Group C') } }));
+            const feed = (id: string, format: string) => request(app()).get(`/groups/${id}/posts.${format}`).expect(200);
+            expect((await feed('b', 'json')).body).toMatchObject({ icon: 'https://rm.example/groups/b/icon.svg', favicon: 'https://rm.example/groups/b/icon.svg' });
+            expect((await feed('b', 'xml')).text).toContain('<image><url>https://rm.example/groups/b/icon.svg</url><title>Group B</title>'
+                + '<link>https://rm.example/groups/b/posts.xml</link></image>');
+            expect((await feed('a', 'json')).body).toMatchObject({ icon: 'https://a.example/icon.png', favicon: 'https://a.example/icon.png' });
+            // Forum B has no avatar.
+            expect((await feed('c', 'json')).body.icon).toBeUndefined();
+            expect((await feed('c', 'xml')).text).not.toContain('<image>');
+
+            const icon = await request(app()).get('/groups/b/icon.svg').expect(200);
+            expect(icon.headers['content-type']).toBe('image/svg+xml');
+            expect(icon.headers['content-security-policy']).toBe('sandbox');
+            await request(app()).get('/groups/b/icon.png').expect(404);
+            await request(app()).get('/groups/a/icon.png').expect(404);
+        });
+
+        it('rejects group icons that are no images', () => {
+            expect(() => parse(undefined, { groups: { a: { ...group('A'), icon: 'index.md' } } })).toThrow(/groups\.a\.icon must be an image/);
+            expect(() => parse(undefined, { groups: { a: { ...group('A'), icon: 'missing.png' } } })).toThrow(/cannot read missing.png/);
+        });
+
         it('serves nothing without forums', async () => {
             setConfig(parse(undefined));
             await hostMeta({ Host: 'a.example' }).expect(404);

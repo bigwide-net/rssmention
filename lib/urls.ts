@@ -10,6 +10,20 @@ export function spaceBaseUrl(config: Config, space: SpaceConfig): string {
     return `${config.baseUrl}/${space.path}`;
 }
 
+/**
+ * The icon of a group's feeds: the group's own (config `icon`), else the avatar of the forum it is a board of.
+ * Without `space` (the combined queue): the avatar of the forum on baseUrl's host, or of the only forum.
+ * Undefined for the comments of feeds, and without either.
+ */
+export function iconUrl(config: Config, space?: SpaceConfig): string | undefined {
+    if (space?.icon) return `${spaceBaseUrl(config, space)}/icon.${space.icon.ext}`;
+    const base = new URL(config.baseUrl), forums = config.forums;
+    const forum = space
+        ? space.type == 'group' ? forums.find(f => f.groups.includes(space.id)) : undefined
+        : forums.find(f => f.host == base.host) ?? forums.find(f => f.host == '*') ?? (forums.length == 1 ? forums[0] : undefined);
+    return forum?.avatar && `${forum.host == '*' ? base.origin : `https://${forum.host}`}/icon.${forum.avatar.ext}`;
+}
+
 export function postsFeedUrl(config: Config, space: SpaceConfig, format: FeedFormat): string {
     return `${spaceBaseUrl(config, space)}/posts.${format}`;
 }

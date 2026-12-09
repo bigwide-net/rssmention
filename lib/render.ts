@@ -5,7 +5,7 @@ import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } fro
 import { escapeHtml } from './content';
 import { SOURCE_ABOUT, StoredItem } from './storage';
 import { stripXmlInvalid } from './sanitize';
-import { commentUrl, FeedFormat, mentionUrl, withoutFragment } from './urls';
+import { commentUrl, FeedFormat, iconUrl, mentionUrl, withoutFragment } from './urls';
 
 export const SOURCE_NS = 'http://source.scripting.com/';
 
@@ -147,12 +147,14 @@ export function renderJson(config: Config, feed: FeedView): string {
     // In a feed file with archives, next_url equals archive_url, for readers that don't know RFC-13.
     const next = feed.archives?.newest ?? feed.archive?.older;
     const archive = archiveJson(feed);
+    const icon = iconUrl(config, feed.space);
     return JSON.stringify({
         version: 'https://jsonfeed.org/version/1.1',
         title: feed.title,
         description: feed.description,
         home_page_url: feed.url('json'),
         feed_url: feed.url('json'),
+        ...(icon ? { icon, favicon: icon } : {}),
         ...(feed.archive ? { user_comment: `This is an archive of ${feed.archive.feed('json')}. New items appear in the feed at _archive.updates_url, older ones are in the archive at next_url.` } : {}),
         ...(next ? { next_url: next('json') } : {}),
         ...(feed.hub ? { hubs: [{ type: 'WebSub', url: feed.hub }] } : {}),
@@ -215,10 +217,12 @@ export function renderSubmissionsXml(config: Config, space: SpaceConfig): string
 }
 
 export function renderRss(config: Config, feed: FeedView): string {
+    const icon = iconUrl(config, feed.space);
     const channel = [
         el('title', feed.title),
         el('link', feed.url('xml')),
         el('description', feed.description),
+        icon ? `<image>${el('url', icon)}${el('title', feed.title)}${el('link', feed.url('xml'))}</image>` : '',
         el('atom:link', undefined, { rel: 'self', href: feed.url('xml'), type: 'application/rss+xml' }),
         el('atom:link', undefined, { rel: 'webmention', href: commentUrl(config, feed.space) }),
         feed.hub ? el('atom:link', undefined, { rel: 'hub', href: feed.hub }) : '',

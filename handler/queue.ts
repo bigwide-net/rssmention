@@ -20,8 +20,7 @@ import { checkGuid, checkOptionalLine } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { replyFallbackHtml } from '../lib/render';
 import { readQueue, SOURCE_ABOUT, StoredItem } from '../lib/storage';
-import { combinedQueueUrl, postsFeedUrl, queueActionTemplate, queueUrl } from '../lib/urls';
-import { forumOf } from './forum';
+import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl } from '../lib/urls';
 import { getSpace } from './mention';
 
 export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md';
@@ -161,18 +160,10 @@ function templates(config: Config, dialogs: Record<string, object>, space?: Spac
     };
 }
 
-/**
- * The forum's avatar as a queue's icon: of the forum the group `space` is a board of; for the combined queue (no
- * `space`), of the forum on baseUrl's host, or of the only forum. Undefined for feed comments and forums without.
- */
-function forumIcon(config: Config, space?: SpaceConfig): { icon: string, favicon: string } | {} {
-    const base = new URL(config.baseUrl);
-    const forum = space
-        ? space.type == 'group' ? config.forums.find(f => f.groups.includes(space.id)) : undefined
-        : forumOf(base.host) ?? (config.forums.length == 1 ? config.forums[0] : undefined);
-    if (!forum?.avatar) return {};
-    const url = `${forum.host == '*' ? base.origin : `https://${forum.host}`}/icon.${forum.avatar.ext}`;
-    return { icon: url, favicon: url };
+// A queue's icon: the group's, else its forum's avatar (lib/urls.ts iconUrl).
+function icon(config: Config, space?: SpaceConfig): { icon: string, favicon: string } | {} {
+    const url = iconUrl(config, space);
+    return url ? { icon: url, favicon: url } : {};
 }
 
 function feedResponse(event: IncomingHttpRequest, feed: object): RawResponse {
@@ -194,7 +185,7 @@ export async function queueFeedHandler(_log: LogContext, event: IncomingHttpRequ
         description: `${space.type == 'group' ? 'Posts and comments' : space.acceptMentions ? 'Comments and mentions' : 'Comments'} waiting for a moderator${space.moderation.review ? ' or a review' : ''}.`,
         home_page_url: space.type == 'group' ? postsFeedUrl(config, space, 'json') : space.feeds![0],
         feed_url: queueUrl(config, space),
-        ...forumIcon(config, space),
+        ...icon(config, space),
         _actions: { about: ACTIONS_ABOUT, templates: templates(config, dialogs, space) },
         items,
     });
@@ -219,7 +210,7 @@ export async function combinedQueueFeedHandler(_log: LogContext, event: Incoming
         description: 'Everything waiting for you as a moderator.',
         home_page_url: config.baseUrl + '/',
         feed_url: combinedQueueUrl(config),
-        ...forumIcon(config),
+        ...icon(config),
         _actions: { about: ACTIONS_ABOUT, templates: templates(config, dialogs) },
         items,
     });
