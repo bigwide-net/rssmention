@@ -54,6 +54,9 @@ The config has two kinds of targets:
   global ones) may post, e.g. for announcements; others get `400`, and comments stay open to everybody. The
   posts policy then announces `restricted: true` and `requireSocialSpec: true` ([RFC-4 restricted
   submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#restricted-submissions)).
+  The posts feed then takes an optional RFC-10 read token (`WWW-Authenticate: Bearer identity="optional"`):
+  with one, the posts policy is there only if the token's domain may post, so readers can tell whether the
+  user can post (Downread finds out when the user signs in on the forum's profile).
   With `submissionRules: { posts: false }`, the group accepts no posts at all.
   `comments.commentLimit` (default 1000) limits the comments per post, on all levels. Every post stays
   in an [archive](#archives) forever. `icon` (optional) names an image file, relative to the config file

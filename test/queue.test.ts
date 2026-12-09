@@ -411,6 +411,42 @@ describe('moderation queue', () => {
         });
     });
 
+    describe('restricted posts (RFC-4) with an optional identity token', () => {
+        const feed = (t?: string, format = 'json') => {
+            const req = request(app).get(`/groups/twowaves/posts.${format}`);
+            return t ? req.set('Authorization', `Bearer ${t}`) : req;
+        };
+        const read = (host: string) => token({ host, scope: 'read', lifetime: 3600 });
+
+        it('tells a reader with a token whether its domain may post: the posts policy only for the moderators', async () => {
+            setup({ mode: 'auto' }, {}, { submissionRules: { posts: { restricted: true } } });
+            const anonymous = await feed();
+            expect(anonymous.headers['www-authenticate']).toBe('Bearer identity="optional"');
+            expect(anonymous.headers.vary).toContain('Authorization');
+            expect(anonymous.body._submissions.policies.posts).toMatchObject({ restricted: true });
+
+            const moderator = await feed(read('mod.example'));
+            expect(moderator.headers['cache-control']).toBe('private, no-store');
+            expect(moderator.body._submissions.policies.posts).toMatchObject({ restricted: true });
+            expect((await feed(read('global.example'))).body._submissions.policies.posts).toBeDefined();
+
+            const other = await feed(read('other.example'));
+            expect(other.body._submissions.policies.posts).toBeUndefined();
+            expect(other.body._submissions.policies.comments).toBeDefined();
+            expect((await feed(read('other.example'), 'xml')).text).not.toContain('type="posts"');
+            expect((await feed(read('mod.example'), 'xml')).text).toContain('type="posts"');
+
+            const invalid = await feed(token({ host: 'mod.example', scope: 'read', aud: 'https://elsewhere.example' }));
+            expect(invalid.status).toBe(401);
+        });
+
+        it('ignores tokens in groups that everybody may post to', async () => {
+            const res = await feed('not-even-a-token');
+            expect(res.status).toBe(200);
+            expect(res.headers['www-authenticate']).toBeUndefined();
+        });
+    });
+
     describe('review', () => {
         it('puts items that auto-moderation published into the queue, if configured', async () => {
             setup({ mode: 'ai', autoApproveBelow: 0.5, review: true });

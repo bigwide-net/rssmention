@@ -61,6 +61,8 @@ export interface FeedView {
     url: (format: FeedFormat) => string;
     // the WebSub hub of the feed, if it is a topic
     hub?: string;
+    // true for a reader whose domain may not post to a group with restricted posts: no posts policy (RFC-4)
+    postsHidden?: boolean;
     archives?: ArchivesView; // a feed file with archives
     archive?: ArchiveView; // an archive
     items: ItemView[];
@@ -81,13 +83,14 @@ export function policies(rules: SubmissionRules | CommentRules): Record<string, 
 // How mentions are republished: only as a link (with title). RFC-4 would also allow "summary".
 export const MENTION_REPUBLISH = 'link';
 
-export function submissionsJson(config: Config, space: SpaceConfig) {
+// `posts` false: without the posts policy, for a reader whose domain may not post (RFC-4 restricted).
+export function submissionsJson(config: Config, space: SpaceConfig, posts = true) {
     return {
         about: RSSMENTION_NS,
         url: commentUrl(config, space),
         ...(space.tos ? { tos: space.tos } : {}),
         policies: {
-            ...(space.acceptPosts ? { posts: policies(space.posts) } : {}),
+            ...(space.acceptPosts && posts ? { posts: policies(space.posts) } : {}),
             ...(space.acceptComments ? { comments: policies(space.comments) } : {}),
             ...(space.acceptMentions ? { mentions: { url: mentionUrl(config, space), republish: MENTION_REPUBLISH } } : {}),
         },
@@ -159,7 +162,7 @@ export function renderJson(config: Config, feed: FeedView): string {
         ...(next ? { next_url: next('json') } : {}),
         ...(feed.hub ? { hubs: [{ type: 'WebSub', url: feed.hub }] } : {}),
         // RFC-13: archives leave out what describes the live feed
-        ...(feed.archive ? {} : { _submissions: submissionsJson(config, feed.space) }),
+        ...(feed.archive ? {} : { _submissions: submissionsJson(config, feed.space, !feed.postsHidden) }),
         ...(feed.space.socialSpec ? { _source: { about: SOURCE_ABOUT, accounts: { socialspec: '@' + feed.space.socialSpec } } } : {}),
         ...(archive ? { _archive: archive } : {}),
         items: feed.items.map(jsonItem),
@@ -198,12 +201,12 @@ function rssItem(view: ItemView): string {
     return `<item>\n${lines.filter(Boolean).map(l => '  ' + l).join('\n')}\n</item>`;
 }
 
-function rssSubmissions(config: Config, space: SpaceConfig): string {
+function rssSubmissions(config: Config, space: SpaceConfig, posts = true): string {
     const policy = (type: string, rules: Record<string, string | number | boolean>) => el('rm:policies', undefined, { type, ...rules });
     return ['<rm:submissions>',
         '  ' + el('rm:url', commentUrl(config, space)),
         space.tos ? '  ' + el('rm:tos', space.tos) : '',
-        space.acceptPosts ? '  ' + policy('posts', policies(space.posts)) : '',
+        space.acceptPosts && posts ? '  ' + policy('posts', policies(space.posts)) : '',
         space.acceptComments ? '  ' + policy('comments', policies(space.comments)) : '',
         space.acceptMentions ? '  ' + policy('mentions', { url: mentionUrl(config, space), republish: MENTION_REPUBLISH }) : '',
         '  ' + el('rm:republish', 'full'),
@@ -232,7 +235,7 @@ export function renderRss(config: Config, feed: FeedView): string {
         feed.archive?.older ? el('atom:link', undefined, { rel: 'prev-archive', href: feed.archive.older('xml') }) : '',
         feed.archive ? '<fh:archive/>' : '',
         feed.space.socialSpec ? el('source:account', '@' + feed.space.socialSpec, { service: 'socialspec' }) : '',
-        feed.archive ? '' : rssSubmissions(config, feed.space),
+        feed.archive ? '' : rssSubmissions(config, feed.space, !feed.postsHidden),
         ...feed.items.map(rssItem),
     ].filter(Boolean).join('\n');
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +

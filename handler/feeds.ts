@@ -1,5 +1,6 @@
 // Public feeds: posts (current and archives) and comments, each as JSON Feed and RSS.
-import { getConfig, SpaceConfig } from '../lib/config';
+import { getConfig, isModerator, SpaceConfig } from '../lib/config';
+import { bearerToken, verifyIdentityToken } from '../lib/identity';
 import { NotFoundError } from '../lib/exceptions';
 import { externalPostGuid, postGuidOf } from '../lib/ids';
 import { LogContext } from '../lib/log';
@@ -65,8 +66,26 @@ export async function postsFeedView(group: SpaceConfig): Promise<FeedView> {
     };
 }
 
+/**
+ * GET /groups/:group/posts.(json|xml). With restricted posts (RFC-4), the feed takes an optional identity token
+ * (RFC-10 `optional`): a reader that sends a read token gets the posts policy only if its domain may post.
+ */
 export function postsFeedHandler(format: FeedFormat) {
-    return async (_log: LogContext, event: IncomingHttpRequest) => respond(event, format, await postsFeedView(getGroup(event)));
+    return async (_log: LogContext, event: IncomingHttpRequest) => {
+        const group = getGroup(event);
+        const view = await postsFeedView(group);
+        if (group.posts.restricted) {
+            const token = bearerToken(event.headers);
+            if (token) {
+                const { host } = await verifyIdentityToken(token, new URL(getConfig().baseUrl).origin, true);
+                view.postsHidden = !isModerator(group, host);
+                // A personal view: no shared caches.
+                event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': 'private, no-store' };
+            }
+            event.responseHeaders = { ...event.responseHeaders, 'WWW-Authenticate': 'Bearer identity="optional"', Vary: 'Authorization' };
+        }
+        return respond(event, format, view);
+    };
 }
 
 // GET /groups/:group/archive/posts.<number>.(json|xml): an RFC-13 archive of the posts feed.
