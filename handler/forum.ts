@@ -1,7 +1,8 @@
 // The forums (config.forums): groups as the boards of a site, each forum on a host of its own. The request's
 // host picks the forum. /.well-known/host-meta.json describes it with the site properties of RFC-6 and lists
-// the feeds of its groups (RFC-7), so that clients find all of them from the domain alone. Optionally,
-// /index.md is its home page and /icon.<ext> its avatar. With config.ui, the host also serves the web
+// its boards (RFC-7): the feeds of its groups and feeds on other servers, so that clients find all of them from
+// the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar and /.well-known/about.md its
+// profile. With config.ui, the host also serves the web
 // interface, feedboard-ui, at / and /p/*.
 import { ForumConfig, forumHost, getConfig, ImageFile, SpaceConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
@@ -73,24 +74,30 @@ function setFileHeaders(event: IncomingHttpRequest) {
     };
 }
 
-/** The forum's host-meta.json; `origin` is where its files are (its host). It lists the groups' posts feeds,
- *  with who may post (RFC-4 `posting`), and, as RFC-10 `restricted` feeds, their moderation queues and the
- *  combined queue. */
+/** The forum's host-meta.json; `origin` is where its files are (its host). It lists its boards in their order:
+ *  the groups' posts feeds, with who may post (RFC-4 `posting`), and feeds on other servers; then, as RFC-10
+ *  `restricted` feeds, the groups' moderation queues and the combined queue. */
 export function hostMeta(forum: ForumConfig, origin: string) {
     const config = getConfig();
     const properties: Record<string, string> = { [NS + 'title']: forum.name };
     if (forum.description) properties[NS + 'summary'] = forum.description;
     if (forum.avatar) properties[NS + 'avatar'] = `${origin}/icon.${forum.avatar.ext}`;
     const groups = forum.groups.map(id => config.groups[id]);
-    const feed = (href: string, title: string, props?: Record<string, string>) =>
-        ({ rel: FEED_REL, type: 'application/feed+json', href, titles: { default: title }, ...props && { properties: props } });
-    // Groups that accept posts: from everybody, or only from their moderators (RFC-4 restricted), by RFC-4 submissions.
-    const posting = (group: SpaceConfig) => group.acceptPosts
-        ? { [POSTING_PROP]: group.posts.restricted ? 'restricted' : 'open', [POSTING_VIA_PROP]: 'feed-submissions' } : undefined;
-    const links: object[] = groups.map(group => feed(postsFeedUrl(config, group, 'json'), group.name, posting(group)));
+    // A group's title on the forum: the shorter one of its board, else its name.
+    const titleOf = (group: SpaceConfig) => forum.boards.find(b => 'group' in b && b.group == group.id)?.title ?? group.name;
+    const feed = (href: string, title: string, props?: Record<string, string>, type = 'application/feed+json') =>
+        ({ rel: FEED_REL, type, href, titles: { default: title }, ...props && { properties: props } });
+    // Who may post, by RFC-4 submissions: everybody, or only some (for groups: their moderators, RFC-4 restricted).
+    const postingProps = (posting?: 'open' | 'restricted') => posting && { [POSTING_PROP]: posting, [POSTING_VIA_PROP]: 'feed-submissions' };
+    const posting = (group: SpaceConfig) => group.acceptPosts ? group.posts.restricted ? 'restricted' : 'open' : undefined;
+    const links: object[] = forum.boards.map(board => {
+        if ('url' in board) return feed(board.url, board.title, postingProps(board.posting), board.type);
+        const group = config.groups[board.group];
+        return feed(postsFeedUrl(config, group, 'json'), titleOf(group), postingProps(posting(group)));
+    });
     // The moderation queues, for moderators only (RFC-10 `restricted`): each group's, and the combined one.
     const restricted = { [ACCESS_PROP]: 'restricted' };
-    links.push(...groups.map(group => feed(queueUrl(config, group), `${group.name}: moderation queue`, restricted)),
+    links.push(...groups.map(group => feed(queueUrl(config, group), `${titleOf(group)}: moderation queue`, restricted)),
         feed(combinedQueueUrl(config), 'All moderation queues', restricted));
     if (forum.homepage)
         links.push({ rel: PAGES_REL, type: 'text/markdown', href: `${origin}/index.md`, properties: { [HOMEPAGE_PROP]: 'true' } });
@@ -102,6 +109,14 @@ export async function hostMetaHandler(_log: LogContext, event: IncomingHttpReque
     const body = hostMeta(forum, origin);
     event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': CACHE_CONTROL };
     return body;
+}
+
+// GET /.well-known/about.md: the forum's profile (AboutSpec, RFC-6), if configured.
+export async function forumAboutHandler(_log: LogContext, event: IncomingHttpRequest) {
+    const { about } = getForum(event).forum;
+    if (about === undefined) throw new NotFoundError('The forum has no about.md');
+    setFileHeaders(event);
+    return new RawResponse(about, 'text/markdown; charset=utf-8');
 }
 
 export async function forumHomepageHandler(_log: LogContext, event: IncomingHttpRequest) {

@@ -41,8 +41,8 @@ npm test
 
 `bin/feedboard-control.sh install` builds feedboard, checks the config and installs it as a systemd
 service on a server over SSH. Copy `deploy.example.json5` to `deploy.json5` and fill in the
-host, directories, config file and secret files. The forums' avatars and home pages and the groups' icons
-are uploaded with the config; they must be below its directory. `restart`, `status` and `logs` control the running
+host, directories, config file and secret files. The forums' avatars, home pages and about.md files and the groups'
+icons are uploaded with the config; they must be below its directory. `restart`, `status` and `logs` control the running
 service.
 
 ## Groups and feed comments
@@ -130,22 +130,36 @@ forums: [
         description: "Discussions about RSS, podcasts and open social networks", // optional
         avatar: "forum/avatar.png",   // optional: a square image, at least 400 × 400 pixels
         homepage: "forum/index.md",   // optional: Markdown
-        groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
+        about: "forum/about.md",      // optional: the site's profile (AboutSpec), served at /.well-known/about.md
+        // the boards in their order (default: all groups, in config order): group ids, groups with a shorter
+        // title for the forum, and feeds on other servers
+        groups: ["twowaves", { url: "https://blog.example/feed.json", title: "The Blog" }, { group: "announcements", title: "Announcements" }],
     },
 ],
 ```
 
 Each forum's host must reach this service, e.g. as another hostname of the same reverse proxy or Cloudflare
 tunnel. A request's host picks the forum. `host: "*"` answers all hosts no other forum has, e.g.
-`localhost` when testing. A group may be on several forums. The files are relative to the config file, and
+`localhost` when testing. A group may be on several forums.
+
+**Shorter titles.** A group's name, e.g. "Two Waves Announcements", makes sense for the feed on its own. On the
+forum, `{group, title}` gives it a shorter one, e.g. "Announcements": host-meta.json lists the group's feed and
+its moderation queue ("Announcements: moderation queue") with it, while the feeds keep the group's name. Readers
+like Downread show the short title where the feed appears as part of the forum, e.g. on its profile.
+
+**Feeds on other servers** are boards too: an entry `{url, title}` in `groups`, at the position where it
+appears. feedboard lists it in host-meta.json without fetching it, so the title is required. The link's type
+comes from `format` (`json`, `rss` or `atom`), else from the URL (`.json`: JSON Feed, otherwise RSS).
+`posting` (`open` or `restricted`) announces a group elsewhere that takes posts by RFC-4 submissions.
+feedboard-ui shows only JSON Feeds, and only if their server allows CORS. The files are relative to the config file, and
 are read at startup. On each forum's host, feedboard serves:
 
 - `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
   in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#site-properties)
-  of RFC-6 (`https://bigwide.net/ns/title`, `…/summary`, `…/avatar`), and the JSON Feeds of its groups'
-  posts in their order, with the link relation `https://bigwide.net/ns/feed` of
-  [RFC-7](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md#registering-feeds-in-host-metajson)
-  and the group's name as the title. Groups that accept posts say so with the link properties
+  of RFC-6 (`https://bigwide.net/ns/title`, `…/summary`, `…/avatar`), and its boards in their order, with the
+  link relation `https://bigwide.net/ns/feed` of
+  [RFC-7](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md#registering-feeds-in-host-metajson):
+  the JSON Feeds of its groups' posts, with the group's name as the title, and the feeds on other servers. Groups that accept posts say so with the link properties
   `https://bigwide.net/ns/posting` (`open`, or `restricted` for groups where only the moderators post) and
   `https://bigwide.net/ns/posting-via` (`feed-submissions`) of
   [RFC-4](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#announcing-in-host-metajson).
@@ -158,6 +172,7 @@ are read at startup. On each forum's host, feedboard serves:
   [page](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#pages) with
   `https://bigwide.net/ns/webpup-homepage`.
 - `/index.md`: the home page, if configured.
+- `/.well-known/about.md`: the site's profile ([AboutSpec](https://aboutspec.org)), if configured (`about`).
 - `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
 
 The feeds stay at `baseUrl`; only these files are on the forum's host.

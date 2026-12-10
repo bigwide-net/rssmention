@@ -120,11 +120,30 @@ export interface ForumConfig {
     avatar?: ImageFile;
     // Markdown, served at /index.md
     homepage?: string;
-    // ids of the forum's groups, in the order they appear
+    // Markdown, served at /.well-known/about.md: the site's profile (AboutSpec, RFC-6)
+    about?: string;
+    // the boards in the order they appear: the forum's groups and feeds on other servers
+    boards: ForumBoard[];
+    // ids of the forum's groups, in that order
     groups: string[];
     // CSS served at /theme.css with the web interface (config.ui), e.g. a theme of feedboard-ui
     theme?: string;
 }
+
+/** A board of a forum: one of its groups, optionally with a shorter title for the forum (default: the group's name),
+ *  or a feed on another server, listed in its host-meta.json by URL. */
+export type ForumBoard = { group: string, title?: string } | ExternalBoard;
+
+export interface ExternalBoard {
+    url: string;
+    title: string;
+    // the link's media type, from `format` (json, rss, atom), else the URL's extension
+    type: string;
+    // who may post to it, if it is a group (RFC-4 `posting`, by feed submissions)
+    posting?: 'open' | 'restricted';
+}
+
+const FEED_TYPES: Record<string, string> = { json: 'application/feed+json', rss: 'application/rss+xml', atom: 'application/atom+xml' };
 
 /**
  * Optional: the web interface of the forums, a build of feedboard-ui (feedboard-ui/dist), served on every
@@ -462,18 +481,24 @@ export function forumHost(host: string): string | undefined {
 function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig {
     if (!isPlainObject(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
-        if (!['host', 'name', 'description', 'avatar', 'homepage', 'groups', 'theme'].includes(key))
+        if (!['host', 'name', 'description', 'avatar', 'homepage', 'about', 'groups', 'theme'].includes(key))
             throw new ConfigError(`${where}: unknown key ${key}`);
     const host = forumHost(requireString(`${where}.host`, raw.host)!);
     if (!host) throw new ConfigError(`${where}.host must be a host name, e.g. "forum.example.com", or "*" for all others`);
-    const ids = raw.groups ?? Object.keys(groups);
-    if (!Array.isArray(ids) || !ids.length) throw new ConfigError(`${where}.groups must be a non-empty array of group ids`);
-    ids.forEach((id, i) => {
-        if (typeof id != 'string' || !groups[id]) throw new ConfigError(`${where}.groups[${i}]: unknown group ${id}`);
-        if (ids.indexOf(id) != i) throw new ConfigError(`${where}.groups: ${id} is listed twice`);
+    const entries = raw.groups ?? Object.keys(groups);
+    if (!Array.isArray(entries) || !entries.length)
+        throw new ConfigError(`${where}.groups must be a non-empty array of group ids and feeds ({url, title})`);
+    const boards = entries.map((entry, i) => typeof entry == 'string' ? { group: entry }
+        : isPlainObject(entry) && 'group' in entry ? parseGroupBoard(`${where}.groups[${i}]`, entry) : parseExternalBoard(`${where}.groups[${i}]`, entry));
+    const ids = boards.flatMap(b => 'group' in b ? [b.group] : []);
+    boards.forEach((b, i) => {
+        if ('group' in b && !groups[b.group]) throw new ConfigError(`${where}.groups[${i}]: unknown group ${b.group}`);
+        const key = 'group' in b ? b.group : b.url;
+        if (boards.findIndex(o => ('group' in o ? o.group : o.url) == key) != i) throw new ConfigError(`${where}.groups: ${key} is listed twice`);
     });
     const avatar = parseImage(`${where}.avatar`, raw.avatar, baseDir);
     const homepageFile = requireString(`${where}.homepage`, raw.homepage, true);
+    const aboutFile = requireString(`${where}.about`, raw.about, true);
     const themeFile = requireString(`${where}.theme`, raw.theme, true);
     if (themeFile && path.extname(themeFile).toLowerCase() != '.css') throw new ConfigError(`${where}.theme must be a CSS file`);
     return {
@@ -482,8 +507,44 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         description: requireString(`${where}.description`, raw.description, true),
         avatar,
         homepage: homepageFile && readConfigFile(`${where}.homepage`, homepageFile, baseDir).toString('utf8'),
+        ...(aboutFile ? { about: readConfigFile(`${where}.about`, aboutFile, baseDir).toString('utf8') } : {}),
+        boards,
         groups: ids,
         ...(themeFile ? { theme: readConfigFile(`${where}.theme`, themeFile, baseDir).toString('utf8') } : {}),
+    };
+}
+
+// A group with the title it has on the forum, e.g. "Announcements" for "Two Waves Announcements": {group, title?}.
+function parseGroupBoard(where: string, raw: Record<string, any>): ForumBoard {
+    for (const key of Object.keys(raw))
+        if (!['group', 'title'].includes(key)) throw new ConfigError(`${where}: unknown key ${key}`);
+    const title = requireString(`${where}.title`, raw.title, true);
+    return { group: requireString(`${where}.group`, raw.group)!, ...(title ? { title } : {}) };
+}
+
+// A feed on another server as a board: {url, title, format?, posting?}. The title is required, since the
+// forum lists the feed without fetching it.
+function parseExternalBoard(where: string, raw: any): ExternalBoard {
+    if (!isPlainObject(raw)) throw new ConfigError(`${where} must be a group id, a group with a title ({group, title}) or a feed ({url, title})`);
+    for (const key of Object.keys(raw))
+        if (!['url', 'title', 'format', 'posting'].includes(key)) throw new ConfigError(`${where}: unknown key ${key}`);
+    let url: string;
+    try {
+        const parsed = new URL(requireString(`${where}.url`, raw.url)!);
+        if (parsed.protocol != 'http:' && parsed.protocol != 'https:') throw new Error();
+        url = parsed.href;
+    } catch (err) {
+        throw err instanceof ConfigError ? err : new ConfigError(`${where}.url must be an absolute http(s) URL`);
+    }
+    const format = requireString(`${where}.format`, raw.format, true);
+    if (format !== undefined && !FEED_TYPES[format]) throw new ConfigError(`${where}.format must be json, rss or atom`);
+    if (raw.posting !== undefined && raw.posting != 'open' && raw.posting != 'restricted')
+        throw new ConfigError(`${where}.posting must be open or restricted`);
+    return {
+        url,
+        title: requireString(`${where}.title`, raw.title)!,
+        type: FEED_TYPES[format ?? (/\.json$/i.test(new URL(url).pathname) ? 'json' : 'rss')],
+        ...(raw.posting ? { posting: raw.posting } : {}),
     };
 }
 

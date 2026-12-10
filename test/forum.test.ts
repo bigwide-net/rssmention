@@ -66,6 +66,17 @@ describe('forums', () => {
             [[{ host: 'f.example', name: 'F', groups: [] }], /forums\[0\]\.groups/],
             [[{ host: 'f.example', name: 'F', groups: ['a', 'x'] }], /unknown group x/],
             [[{ host: 'f.example', name: 'F', groups: ['a', 'a'] }], /listed twice/],
+            [[{ host: 'f.example', name: 'F', groups: ['a', { url: 'https://x.example/feed.json' }] }], /groups\[1\]\.title/],
+            [[{ host: 'f.example', name: 'F', groups: [{ url: 'ftp://x.example/f', title: 'X' }] }], /groups\[0\]\.url must be an absolute http\(s\) URL/],
+            [[{ host: 'f.example', name: 'F', groups: [{ url: 'https://x.example/f', title: 'X', format: 'html' }] }], /format must be json, rss or atom/],
+            [[{ host: 'f.example', name: 'F', groups: [{ url: 'https://x.example/f', title: 'X', posting: 'some' }] }], /posting must be open or restricted/],
+            [[{ host: 'f.example', name: 'F', groups: [{ url: 'https://x.example/f', title: 'X', icon: 'i.png' }] }], /unknown key icon/],
+            [[{ host: 'f.example', name: 'F', groups: [{ url: 'https://x.example/f', title: 'X' }, { url: 'https://x.example/f', title: 'Y' }] }], /listed twice/],
+            [[{ host: 'f.example', name: 'F', groups: [5] }], /groups\[0\] must be a group id/],
+            [[{ host: 'f.example', name: 'F', groups: [{ group: 'x', title: 'X' }] }], /unknown group x/],
+            [[{ host: 'f.example', name: 'F', groups: [{ group: 'a', name: 'A' }] }], /groups\[0\]: unknown key name/],
+            [[{ host: 'f.example', name: 'F', groups: [{ group: 'a', title: '' }] }], /groups\[0\]\.title must be a non-empty string/],
+            [[{ host: 'f.example', name: 'F', about: 'missing.md' }], /cannot read missing.md/],
             [[{ host: 'f.example', name: 'F', avatar: 'index.md' }], /avatar must be an image/],
             [[{ host: 'f.example', name: 'F', avatar: 'missing.png' }], /cannot read missing.png/],
             [[{ host: 'f.example', name: 'F', homepage: 'missing.md' }], /cannot read missing.md/],
@@ -74,6 +85,21 @@ describe('forums', () => {
         ])('rejects %j', (forums, message) => {
             expect(() => parse(forums)).toThrow(ConfigError);
             expect(() => parse(forums)).toThrow(message);
+        });
+
+        it('takes feeds on other servers as boards, between the groups', () => {
+            const [forum] = parse([{ host: 'f.example', name: 'F', groups: ['c',
+                { url: 'https://blog.example/feed.json', title: 'The Blog' },
+                { url: 'https://news.example/rss', title: 'News', posting: 'open' },
+                { url: 'https://x.example/feed', title: 'X', format: 'atom' }, 'a'] }]).forums;
+            expect(forum.groups).toEqual(['c', 'a']);
+            expect(forum.boards).toEqual([
+                { group: 'c' },
+                { url: 'https://blog.example/feed.json', title: 'The Blog', type: 'application/feed+json' },
+                { url: 'https://news.example/rss', title: 'News', type: 'application/rss+xml', posting: 'open' },
+                { url: 'https://x.example/feed', title: 'X', type: 'application/atom+xml' },
+                { group: 'a' },
+            ]);
         });
 
         it('says that forum is now forums', () => {
@@ -131,6 +157,39 @@ describe('forums', () => {
                 feedLink('b', 'Group B', 'restricted'),
                 { rel: FEED, type: 'application/feed+json', href: 'https://rm.example/groups/c/posts.json', titles: { default: 'Group C' } },
             ]);
+        });
+
+        it('gives groups the shorter titles of their boards, also for their moderation queues', async () => {
+            setConfig(parse([{ host: 'a.example', name: 'Forum A', groups: [{ group: 'b', title: 'B' }, 'a'] }]));
+            const links = (await hostMeta({ Host: 'a.example' }).expect(200)).body.links;
+            expect(links.slice(0, 2)).toEqual([feedLink('b', 'B'), feedLink('a', 'Group A')]);
+            expect(links.slice(2, 4)).toEqual([queueLink('b', 'B'), queueLink('a', 'Group A')]);
+        });
+
+        it('lists feeds on other servers at their place between the groups', async () => {
+            setConfig(parse([{ host: 'a.example', name: 'Forum A', groups: ['b',
+                { url: 'https://blog.example/feed.json', title: 'The Blog' },
+                { url: 'https://other.example/groups/x/posts.json', title: 'X', posting: 'restricted' }, 'a'] }]));
+            const links = (await hostMeta({ Host: 'a.example' }).expect(200)).body.links;
+            expect(links.slice(0, 4)).toEqual([
+                feedLink('b', 'Group B'),
+                { rel: FEED, type: 'application/feed+json', href: 'https://blog.example/feed.json', titles: { default: 'The Blog' } },
+                { rel: FEED, type: 'application/feed+json', href: 'https://other.example/groups/x/posts.json', titles: { default: 'X' },
+                    properties: { 'https://bigwide.net/ns/posting': 'restricted', 'https://bigwide.net/ns/posting-via': 'feed-submissions' } },
+                feedLink('a', 'Group A'),
+            ]);
+            // Moderation queues only for the groups.
+            expect(links.slice(4).map((l: any) => l.href)).toEqual(['https://rm.example/groups/b/queue.json', 'https://rm.example/groups/a/queue.json', 'https://rm.example/queue.json']);
+        });
+
+        it('serves the forum\'s about.md', async () => {
+            writeFileSync(path.join(dir, 'about.md'), '---\nname: Two Waves Forum\n---\nAbout us.\n');
+            setConfig(parse([{ host: 'a.example', name: 'Forum A', about: 'about.md' }, { host: 'b.example', name: 'Forum B' }]));
+            const res = await request(app()).get('/.well-known/about.md').set('Host', 'a.example').expect(200);
+            expect(res.headers['content-type']).toBe('text/markdown; charset=utf-8');
+            expect(res.headers['access-control-allow-origin']).toBe('*');
+            expect(res.text).toBe('---\nname: Two Waves Forum\n---\nAbout us.\n');
+            await request(app()).get('/.well-known/about.md').set('Host', 'b.example').expect(404);
         });
 
         it('behind Cloudflare: the Host header and CF-Visitor\'s scheme, never X-Forwarded-Host', async () => {

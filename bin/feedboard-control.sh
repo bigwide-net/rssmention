@@ -101,9 +101,9 @@ cmd_install() {
   rm -f "$stage/dist/tsconfig.tsbuildinfo"
   cp "$APP_DIR/package.json" "$APP_DIR/package-lock.json" "$stage/"
   cp "$app_cfg" "$stage/feedboard.json5"
-  # Files the config names (the forums' avatars, home pages and themes, the groups' icons) are relative to it; upload them next to it.
+  # Files the config names (the forums' avatars, home pages, about.md files and themes, the groups' icons) are relative to it; upload them next to it.
   local extra=() f
-  for f in $(node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync(process.argv[1],'utf8'));for(const f of new Set([...(c.forums??[]).flatMap(f=>[f.avatar,f.homepage,f.theme]),...Object.values(c.groups??{}).map(g=>g?.icon)]))if(f)console.log(f)" "$app_cfg"); do
+  for f in $(node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync(process.argv[1],'utf8'));for(const f of new Set([...(c.forums??[]).flatMap(f=>[f.avatar,f.homepage,f.about,f.theme]),...Object.values(c.groups??{}).map(g=>g?.icon)]))if(f)console.log(f)" "$app_cfg"); do
     case "$f" in /*|../*|*/../*) echo "Files in the config must be relative paths below its directory: $f" >&2; exit 1;; esac
     mkdir -p "$stage/$(dirname "$f")"
     cp "$(dirname "$app_cfg")/$f" "$stage/$f"
