@@ -3,11 +3,11 @@
 //   POST /comments/:feed/mention                           mentions of a post of the feed, republished as a link
 // Synchronous checks reject bad requests with 400; accepted submissions get 201 with a status page in
 // Location and are processed asynchronously, one at a time.
-import { getConfig, isModerator, SpaceConfig } from '../lib/config';
+import { allSpaces, getConfig, isModerator, SpaceConfig } from '../lib/config';
 import { InvalidRequestError, NotFoundError } from '../lib/exceptions';
 import { checkSourceUrl } from '../lib/fetch';
 import { depthOf, newCommentGuid, newPostGuid, parentGuidOf, postGuidOf } from '../lib/ids';
-import { LogContext } from '../lib/log';
+import { log as rootLog, LogContext } from '../lib/log';
 import { checkArchivePost, checkCommentAllowed, checkFeedPost, checkMentionAllowed, processSubmission } from '../lib/processor';
 import { enqueue } from '../lib/queue';
 import { IncomingHttpRequest } from '../lib/server-common';
@@ -15,12 +15,50 @@ import { checkGuid, checkUrlParam } from '../lib/params';
 import { getStatus, setStatus } from '../lib/status';
 import {
     findComment, findInQueue, findMention, findPending, findPublishedPost, findQueuedSource, findSource, postExists, readComments, readMentions, readPostMeta,
-    readQueue, withGroupLock, writePostMeta,
+    isReview, readQueue, withGroupLock, writePostMeta,
 } from '../lib/storage';
 import { normalizeFeedRef, parseTarget, sourceKey, statusUrl, Target } from '../lib/urls';
 
 // Sources that are currently queued or processed, per space: source key -> guid.
 const pending = new Map<string, string>();
+
+// ---- Rating again what the model couldn't rate ----
+
+// In the `ai` mode, a submission that the model couldn't rate (e.g. its provider was overloaded) waits in the queue.
+// Every RERATE_INTERVAL_MS, such submissions are processed again, as if re-sent, at most RERATE_MAX_TIMES each: the
+// model may rate them now, and publish them.
+export const RERATE_INTERVAL_MS = 10 * 60_000;
+export const RERATE_MAX_TIMES = 6;
+// By space path and guid: how often it was processed again.
+const reratings = new Map<string, number>();
+const rerateLog = rootLog.sub('moderation');
+
+/** Processes the submissions again that wait in the queue without a rating, in spaces moderated by the model. */
+export async function rerateUnrated(): Promise<void> {
+    for (const space of allSpaces(getConfig()).filter(s => s.moderation.mode == 'ai')) {
+        for (const item of await readQueue(space.path)) {
+            const { source, target, kind, moderation } = item._rssmention;
+            const times = reratings.get(`${space.path} ${item.id}`) ?? 0;
+            const key = `${space.path} ${sourceKey(source)}`;
+            if (isReview(item) || moderation || times >= RERATE_MAX_TIMES || pending.has(key)) continue;
+            reratings.set(`${space.path} ${item.id}`, times + 1);
+            pending.set(key, item.id);
+            rerateLog.info('Rating {0} again', item.id);
+            try {
+                enqueue(() => processSubmission({ space, guid: item.id, source, target, update: false, queued: true, ...(kind == 'mention' ? { mention: true } : {}) })
+                    .finally(() => pending.delete(key)));
+            } catch {
+                // The processing queue is full: next time.
+                pending.delete(key);
+                reratings.set(`${space.path} ${item.id}`, times);
+            }
+        }
+    }
+}
+
+export function startRerating() {
+    return setInterval(() => rerateUnrated().catch(err => rerateLog.error('Rating again failed: {0}', err.message)), RERATE_INTERVAL_MS).unref();
+}
 
 // The space of a request: path parameter `group` (/groups/:group) or `feed` (/comments/:feed).
 export function getSpace(event: IncomingHttpRequest): SpaceConfig {

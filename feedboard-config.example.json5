@@ -14,14 +14,15 @@
         // "default" is not a group, but the template for all others: each group is merged on top of it
         // (objects key by key; arrays and other values are replaced). Everything below works in both places.
         default: {
-            tos: "https://twowavesandadot.blog/discussion/tos.html", // will be given to clients
+            tos: "https://twowavesandadot.blog/discussion/tos.html", // will be given to clients: an http(s) URL, or a file relative to this one (.md, .txt or .html), served at /groups/<id>/tos.<ext>
             adminToken: "change-me-to-a-long-random-token",
             moderation: { // all optional
                 mode: "ai", // auto (default): publish at once | manual: a moderator approves everything | ai: see below
-                // ai: a language model rates how likely a submission is unacceptable (0..1). Below autoApproveBelow,
+                // ai: a language model rates how likely a submission is acceptable (0..1). Above autoApproveAbove,
                 // it is published at once; everything else waits in the moderation queue. Needs OPENROUTER_API_KEY.
-                model: "openai/gpt-5-nano", // OpenRouter model id (default)
-                autoApproveBelow: 0.1, // default 0.1
+                model: "openai/gpt-5.4-nano", // OpenRouter model id (default)
+                fallbackModels: ["deepseek/deepseek-v4.1-flash-1017"], // asked in turn when the model fails, e.g. under load (default)
+                autoApproveAbove: 0.9, // default 0.9
                 dailyTokens: 500, // thousands of tokens per day (UTC) for each group; then submissions wait (default 500)
                 review: true, // auto, ai: what is published without a moderator also appears in the queue (default false)
             },

@@ -38,7 +38,7 @@ export interface CommentRules extends SubmissionRules {
  * How submissions are moderated before they are published:
  * - `auto`: published at once, without moderation;
  * - `manual`: every submission waits in the moderation queue until a moderator approves or rejects it;
- * - `ai`: a language model rates how likely the submission is unacceptable. Below `autoApproveBelow`, it
+ * - `ai`: a language model rates how likely the submission is acceptable. Above `autoApproveAbove`, it
  *   is published at once; otherwise, or if the model can't be asked, it waits in the queue.
  * With `review`, what is published without a moderator (`auto`, or approved by the model) appears in the
  * queue as well, for moderators to dismiss, or to remove from the site.
@@ -49,8 +49,10 @@ export interface ModerationConfig {
     review: boolean;
     // ai: OpenRouter model id (needs OPENROUTER_API_KEY)
     model: string;
-    // ai: the probability (0..1) that the submission is unacceptable, below which it is published at once
-    autoApproveBelow: number;
+    // ai: the models asked in turn when asking `model` fails (e.g. its provider is overloaded)
+    fallbackModels: string[];
+    // ai: the probability (0..1) that the submission is acceptable, above which it is published at once
+    autoApproveAbove: number;
     // ai: the space's own criteria, added to the general rules
     criteria: string;
     // ai: thousands of tokens per day (UTC) that the model may use for the space; then submissions wait
@@ -58,8 +60,9 @@ export interface ModerationConfig {
 }
 
 export const MODERATION_MODES = ['auto', 'manual', 'ai'] as const;
-export const DEFAULT_MODERATION_MODEL = 'openai/gpt-5-nano';
-export const DEFAULT_AUTO_APPROVE_BELOW = 0.1;
+export const DEFAULT_MODERATION_MODEL = 'openai/gpt-5.4-nano';
+export const DEFAULT_FALLBACK_MODELS = ['deepseek/deepseek-v4.1-flash-1017'];
+export const DEFAULT_AUTO_APPROVE_ABOVE = 0.9;
 export const DEFAULT_DAILY_TOKENS = 500;
 export const MAX_DAILY_TOKENS = 10000;
 export const MAX_CRITERIA_LENGTH = 2000;
@@ -74,7 +77,9 @@ export interface SpaceConfig {
     name: string;
     topic: string;
     socialSpec?: string;
+    // The terms of service: an absolute URL, else (tosFile) a file of the config, served at <space>/tos.<ext>.
     tos?: string;
+    tosFile?: ImageFile;
     adminToken: string;
     // false if the group feed accepts no new posts (submissionRules.posts: false, always for feeds).
     acceptPosts: boolean;
@@ -99,7 +104,7 @@ export interface SpaceConfig {
     icon?: ImageFile;
 }
 
-// An image file, read at startup.
+// A file of the config (an image, or the terms of service), read at startup.
 export interface ImageFile {
     // file extension, lower-case, without the dot
     ext: string;
@@ -293,17 +298,22 @@ function parseModeration(where: string, raw: any): ModerationConfig {
     if (raw === undefined) raw = {};
     if (typeof raw != 'object' || raw === null || Array.isArray(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
-        if (!['mode', 'review', 'model', 'autoApproveBelow', 'criteria', 'dailyTokens'].includes(key))
+        if (key == 'autoApproveBelow')
+            throw new ConfigError(`${where}.autoApproveBelow is now autoApproveAbove, the probability that a submission is acceptable: 1 - the old value`);
+        else if (!['mode', 'review', 'model', 'fallbackModels', 'autoApproveAbove', 'criteria', 'dailyTokens'].includes(key))
             throw new ConfigError(`${where}: unknown key ${key}`);
     const mode = raw.mode ?? 'auto';
     if (!MODERATION_MODES.includes(mode)) throw new ConfigError(`${where}.mode must be auto, manual or ai`);
     const review = raw.review ?? false;
     if (typeof review != 'boolean') throw new ConfigError(`${where}.review must be a boolean`);
-    const below = raw.autoApproveBelow ?? DEFAULT_AUTO_APPROVE_BELOW;
-    if (typeof below != 'number' || !(below >= 0 && below <= 1)) throw new ConfigError(`${where}.autoApproveBelow must be a probability from 0 to 1`);
+    const above = raw.autoApproveAbove ?? DEFAULT_AUTO_APPROVE_ABOVE;
+    if (typeof above != 'number' || !(above >= 0 && above <= 1)) throw new ConfigError(`${where}.autoApproveAbove must be a probability from 0 to 1`);
     const daily = raw.dailyTokens ?? DEFAULT_DAILY_TOKENS;
     if (!Number.isInteger(daily) || daily < 1 || daily > MAX_DAILY_TOKENS)
         throw new ConfigError(`${where}.dailyTokens must be a whole number of thousands from 1 to ${MAX_DAILY_TOKENS}`);
+    const fallbackModels = raw.fallbackModels ?? DEFAULT_FALLBACK_MODELS;
+    if (!Array.isArray(fallbackModels) || fallbackModels.some(m => typeof m != 'string' || !m.trim()))
+        throw new ConfigError(`${where}.fallbackModels must be an array of model ids`);
     const criteria = raw.criteria ?? '';
     if (typeof criteria != 'string' || criteria.length > MAX_CRITERIA_LENGTH)
         throw new ConfigError(`${where}.criteria must be a string of at most ${MAX_CRITERIA_LENGTH} characters`);
@@ -311,7 +321,8 @@ function parseModeration(where: string, raw: any): ModerationConfig {
         mode,
         review,
         model: requireString(`${where}.model`, raw.model, true) ?? DEFAULT_MODERATION_MODEL,
-        autoApproveBelow: below,
+        fallbackModels: fallbackModels.map((m: string) => m.trim()),
+        autoApproveAbove: above,
         criteria,
         dailyTokens: daily,
     };
@@ -319,7 +330,25 @@ function parseModeration(where: string, raw: any): ModerationConfig {
 
 const COMMON_KEYS = ['name', 'topic', 'socialSpec', 'tos', 'adminToken', 'submissionRules', 'moderation', 'moderators'];
 
-function commonFields(where: string, raw: any, keys: string[]) {
+// Files that may hold terms of service, by extension.
+const TOS_TYPES: Record<string, string> = {
+    md: 'text/markdown; charset=utf-8',
+    txt: 'text/plain; charset=utf-8',
+    html: 'text/html; charset=utf-8',
+};
+
+// The terms of service: an absolute http(s) URL as it is, else a file relative to the config (tos.md, tos.txt or
+// tos.html), served by this service.
+function parseTos(where: string, raw: any, baseDir: string): { tos?: string, tosFile?: ImageFile } {
+    const tos = requireString(where, raw, true);
+    if (!tos || /^https?:\/\//i.test(tos)) return { tos };
+    if (/^[a-z][a-z0-9+.-]*:/i.test(tos)) throw new ConfigError(`${where} must be an http(s) URL or a file`);
+    const ext = path.extname(tos).slice(1).toLowerCase();
+    if (!TOS_TYPES[ext]) throw new ConfigError(`${where} must be an http(s) URL or a file (${Object.keys(TOS_TYPES).map(e => '.' + e).join(', ')})`);
+    return { tosFile: { ext, contentType: TOS_TYPES[ext], data: readConfigFile(where, tos, baseDir) } };
+}
+
+function commonFields(where: string, raw: any, keys: string[], baseDir: string) {
     if (typeof raw != 'object' || raw === null || Array.isArray(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
         if (!keys.includes(key)) throw new ConfigError(`${where}: unknown key ${key}`);
@@ -332,7 +361,7 @@ function commonFields(where: string, raw: any, keys: string[]) {
         rules,
         name: requireString(`${where}.name`, raw.name)!,
         socialSpec: requireString(`${where}.socialSpec`, raw.socialSpec, true)?.replace(/^@/, ''),
-        tos: requireString(`${where}.tos`, raw.tos, true),
+        ...parseTos(`${where}.tos`, raw.tos, baseDir),
         moderation: parseModeration(`${where}.moderation`, raw.moderation),
         moderators: parseModerators(`${where}.moderators`, raw.moderators),
     };
@@ -341,7 +370,7 @@ function commonFields(where: string, raw: any, keys: string[]) {
 function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     const where = `groups.${id}`;
     checkId(where, id, 'group');
-    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'icon']);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'icon'], baseDir);
     const icon = parseImage(`${where}.icon`, raw.icon, baseDir);
     for (const key of Object.keys(rules))
         if (!['general', 'posts', 'comments'].includes(key))
@@ -378,10 +407,10 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     };
 }
 
-function parseFeedComments(id: string, raw: any): SpaceConfig {
+function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
     const where = `feedComments.${id}`;
     checkId(where, id, 'feedComments');
-    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'feeds', 'websubToken']);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'feeds', 'websubToken'], baseDir);
     const websubToken = requireString(`${where}.websubToken`, raw.websubToken, true);
     if (websubToken !== undefined && websubToken.length < 12) throw new ConfigError(`${where}.websubToken must have at least 12 characters`);
     for (const key of Object.keys(rules))
@@ -614,7 +643,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     if (parsedBase.protocol != 'http:' && parsedBase.protocol != 'https:')
         throw new ConfigError('baseUrl must be a http(s) URL');
     const groups = parseSection(raw.groups, 'groups', (id, entry) => parseGroup(id, entry, baseDir));
-    const feedComments = parseSection(raw.feedComments, 'feedComments', parseFeedComments);
+    const feedComments = parseSection(raw.feedComments, 'feedComments', (id, entry) => parseFeedComments(id, entry, baseDir));
     if (!Object.keys(groups).length && !Object.keys(feedComments).length)
         throw new ConfigError('At least one group or feedComments entry must be configured');
     if (raw.sendMentions !== undefined && typeof raw.sendMentions != 'boolean')
@@ -638,6 +667,9 @@ export function loadConfig(file = process.env.FEEDBOARD_CONFIG || './feedboard.j
 }
 
 /** Whether the domain `host` may moderate `space`, as one of its moderators or a global one. */
+/** All groups and feeds whose comments the config has. */
+export const allSpaces = (config: Config) => [...Object.values(config.groups), ...Object.values(config.feedComments)];
+
 export function isModerator(space: SpaceConfig, host: string): boolean {
     return space.moderators.includes(host) || getConfig().moderators.includes(host);
 }

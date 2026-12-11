@@ -20,6 +20,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { getConfig } from './config';
 import { isSelfOrDescendant, parentGuidOf, postGuidOf } from './ids';
+import type { StoredRating } from './moderation';
 
 export const FEED_FILE_SIZE = 50;
 export const JSON_FEED_VERSION = 'https://jsonfeed.org/version/1.1';
@@ -47,7 +48,7 @@ export interface ItemInternal {
     // queue entries only: the address of the item, published without a moderator, that moderators review
     reviewUrl?: string;
     // the rating of auto-moderation, if it was asked
-    moderation?: { risk: number, categories: string[], reason: string };
+    moderation?: StoredRating;
     // allowComments requested by the submitter (rm:commenting / _commenting on the source item)
     allowComments?: boolean;
     // RFC-4 notifyReplies: false from the source item; republished, and no reply mentions are sent for it

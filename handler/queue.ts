@@ -8,7 +8,7 @@
 //   POST …/queue/approve/:guid, …/queue/reject/:guid, …/queue/dismiss/:guid   (RFC-9 body: {id, values: {reason}})
 //
 // Rejecting and removing ask for the reason in a dialog (RFC-9), which keeps the item's actions short.
-import { Config, getConfig, isModerator, SpaceConfig } from '../lib/config';
+import { allSpaces, Config, getConfig, isModerator, SpaceConfig } from '../lib/config';
 import { escapeHtml } from '../lib/content';
 import { HttpError, InvalidRequestError } from '../lib/exceptions';
 import { bearerToken, IdentityError, verifyIdentityToken } from '../lib/identity';
@@ -26,7 +26,6 @@ import { getSpace } from './mention';
 export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md';
 export const MAX_REASON_LENGTH = 500;
 
-const allSpaces = (config: Config) => [...Object.values(config.groups), ...Object.values(config.feedComments)];
 
 /**
  * The domain of the reader, from its identity token. `read` for fetching a feed, which accepts read

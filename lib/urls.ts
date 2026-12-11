@@ -24,6 +24,11 @@ export function iconUrl(config: Config, space?: SpaceConfig): string | undefined
     return forum?.avatar && `${forum.host == '*' ? base.origin : `https://${forum.host}`}/icon.${forum.avatar.ext}`;
 }
 
+/** The space's terms of service: its URL, or that of its file (config `tos` naming a file). */
+export function tosUrl(config: Config, space: SpaceConfig): string | undefined {
+    return space.tosFile ? `${spaceBaseUrl(config, space)}/tos.${space.tosFile.ext}` : space.tos;
+}
+
 export function postsFeedUrl(config: Config, space: SpaceConfig, format: FeedFormat): string {
     return `${spaceBaseUrl(config, space)}/posts.${format}`;
 }

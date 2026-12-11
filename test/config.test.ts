@@ -25,7 +25,7 @@ describe('parseConfig()', () => {
                         posts: { title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true },
                         comments: { title: 'none', commentLimit: 500 },
                     },
-                    moderation: { mode: 'ai', model: 'openai/gpt-6-luna', autoApproveBelow: 0.2, criteria: 'No politics.' },
+                    moderation: { mode: 'ai', model: 'openai/gpt-6-luna', autoApproveAbove: 0.8, criteria: 'No politics.' },
                     moderators: ['@mod.example', 'https://other.example/'],
                 },
             },
@@ -35,7 +35,7 @@ describe('parseConfig()', () => {
         expect(g.posts).toMatchObject({ title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true, allowQuote: false, requireSocialSpec: true });
         expect(g.posts).not.toHaveProperty('commentLimit');
         expect(g.comments).toMatchObject({ title: 'none', maxLength: 4000, allowHeadlines: false, allowLists: false, commentLimit: 500, maxDepth: 5 });
-        expect(g.moderation).toEqual({ mode: 'ai', model: 'openai/gpt-6-luna', autoApproveBelow: 0.2, criteria: 'No politics.', dailyTokens: 500, review: false });
+        expect(g.moderation).toEqual({ mode: 'ai', model: 'openai/gpt-6-luna', fallbackModels: ['deepseek/deepseek-v4.1-flash-1017'], autoApproveAbove: 0.8, criteria: 'No politics.', dailyTokens: 500, review: false });
         expect(g.moderators).toEqual(['mod.example', 'other.example']);
     });
 
@@ -47,7 +47,7 @@ describe('parseConfig()', () => {
         expect(config.sendMentions).toBe(true);
         expect(config.groups.g.posts).toMatchObject({ allowEdit: false, allowDelete: false, title: 'allowed' });
         expect(config.groups.g.comments).toMatchObject({ commentLimit: 1000, maxDepth: 5 });
-        expect(config.groups.g.moderation).toEqual({ mode: 'auto', model: 'openai/gpt-5-nano', autoApproveBelow: 0.1, criteria: '', dailyTokens: 500, review: false });
+        expect(config.groups.g.moderation).toEqual({ mode: 'auto', model: 'openai/gpt-5.4-nano', fallbackModels: ['deepseek/deepseek-v4.1-flash-1017'], autoApproveAbove: 0.9, criteria: '', dailyTokens: 500, review: false });
         expect(config.groups.g.moderators).toEqual([]);
         expect(config.moderators).toEqual([]);
     });
@@ -65,7 +65,10 @@ describe('parseConfig()', () => {
     it('validates the moderation settings', () => {
         expect(parseConfig(minimal({ moderation: { mode: 'manual' } }), {}).groups.g.moderation.mode).toBe('manual');
         expect(() => parseConfig(minimal({ moderation: { mode: 'llm' } }), {})).toThrow('moderation.mode must be auto, manual or ai');
-        expect(() => parseConfig(minimal({ moderation: { mode: 'ai', autoApproveBelow: 10 } }), {})).toThrow('autoApproveBelow must be a probability');
+        expect(() => parseConfig(minimal({ moderation: { mode: 'ai', autoApproveAbove: 10 } }), {})).toThrow('autoApproveAbove must be a probability');
+        expect(() => parseConfig(minimal({ moderation: { mode: 'ai', autoApproveBelow: 0.1 } }), {})).toThrow('autoApproveBelow is now autoApproveAbove');
+        expect(() => parseConfig(minimal({ moderation: { mode: 'ai', fallbackModels: 'x/y' } }), {})).toThrow('fallbackModels must be an array of model ids');
+        expect(parseConfig(minimal({ moderation: { mode: 'ai', fallbackModels: [] } }), {}).groups.g.moderation.fallbackModels).toEqual([]);
         expect(() => parseConfig(minimal({ moderation: { dailyTokens: 0 } }), {})).toThrow('dailyTokens');
         expect(() => parseConfig(minimal({ moderation: { criteria: 'x'.repeat(2001) } }), {})).toThrow('criteria');
         expect(() => parseConfig(minimal({ moderation: { threshold: 0.5 } }), {})).toThrow('unknown key threshold');
@@ -91,18 +94,18 @@ describe('parseConfig()', () => {
             }, {
                 a: { name: 'A' },
                 b: {
-                    name: 'B', topic: 'Own topic', moderators: ['b.example'], moderation: { autoApproveBelow: 0.3 },
+                    name: 'B', topic: 'Own topic', moderators: ['b.example'], moderation: { autoApproveAbove: 0.7 },
                     submissionRules: { general: { allowLinks: true }, posts: false },
                 },
             });
             expect(Object.keys(config.groups)).toEqual(['a', 'b']);
             const { a, b } = config.groups;
             expect(a).toMatchObject({ name: 'A', topic: 'Default topic', adminToken: 'abcdefghijklmn', moderators: ['mod.example'], acceptPosts: true });
-            expect(a.moderation).toMatchObject({ mode: 'ai', criteria: 'Be nice.', autoApproveBelow: 0.1 });
+            expect(a.moderation).toMatchObject({ mode: 'ai', criteria: 'Be nice.', autoApproveAbove: 0.9 });
             expect(a.posts).toMatchObject({ maxLength: 3000, allowLinks: false, title: 'required' });
             // Objects are merged key by key; arrays and other values are replaced
             expect(b).toMatchObject({ topic: 'Own topic', moderators: ['b.example'], acceptPosts: false });
-            expect(b.moderation).toMatchObject({ mode: 'ai', criteria: 'Be nice.', autoApproveBelow: 0.3 });
+            expect(b.moderation).toMatchObject({ mode: 'ai', criteria: 'Be nice.', autoApproveAbove: 0.7 });
             expect(b.comments).toMatchObject({ maxLength: 3000, allowLinks: true });
         });
 

@@ -1,6 +1,6 @@
 // Asynchronous processing of accepted webmentions: fetch the source, validate, moderate, then publish or
 // put into the moderation queue, where moderators approve or reject it.
-import { getConfig, SpaceConfig, SubmissionRules } from './config';
+import { getConfig, isModerator, SpaceConfig, SubmissionRules } from './config';
 import { decodeEntities, escapeHtml, MAX_TITLE_LENGTH, MAX_URL_LENGTH, processContent, processTitle } from './content';
 import { FeedParseError, findSourceItem, parseFeed, SourceFeed, SourceItem } from './feed-parse';
 import { fetchFeed } from './fetch';
@@ -431,9 +431,15 @@ function moderatedSubmission(item: StoredItem, src: SourceItem): ModeratedSubmis
     };
 }
 
-// Whether a validated submission is published at once, as the space's moderation mode decides.
+// Whether the submission comes from a moderator of the space: the author feed's host is the author's domain, as
+// for RFC-4 restricted posts.
+const byModerator = (space: SpaceConfig, item: StoredItem) => isModerator(space, new URL(item._rssmention.source).hostname);
+
+// Whether a validated submission is published at once, as the space's moderation mode decides. A moderator's is,
+// in every mode, without a rating.
 async function moderate(space: SpaceConfig, item: StoredItem, src: SourceItem): Promise<{ publish: boolean, rating?: ModerationRating }> {
     const mode = space.moderation.mode;
+    if (byModerator(space, item)) return { publish: true };
     if (mode == 'auto') return { publish: true };
     if (mode == 'manual') return { publish: false };
     const rating = await processorDeps.rate(space, moderatedSubmission(item, src));
@@ -612,7 +618,8 @@ export async function processSubmission(sub: Submission): Promise<void> {
         const pubUrl = await publishedItemUrl(space, sub.guid);
         // An earlier version that waits for a moderator is outdated now.
         await removeFromQueue(space.path, i => i.id == sub.guid);
-        if (space.moderation.review) await putReviewInQueue(space.path, item, pubUrl);
+        // A moderator's own submission needs no review.
+        if (space.moderation.review && !byModerator(space, item)) await putReviewInQueue(space.path, item, pubUrl);
         return { published, pubUrl };
     });
     const { published, pubUrl } = result;

@@ -137,6 +137,11 @@ export async function forumIconHandler(_log: LogContext, event: IncomingHttpRequ
     return imageResponse(event, getForum(event).forum.avatar);
 }
 
+// GET /groups/:group/tos.<ext>, /comments/:feed/tos.<ext>: the terms of service, if the config names a file.
+export async function tosHandler(_log: LogContext, event: IncomingHttpRequest) {
+    return imageResponse(event, getSpace(event).tosFile);
+}
+
 // GET /groups/:group/icon.<ext>: the icon of the group's feeds (config `icon`).
 export async function groupIconHandler(_log: LogContext, event: IncomingHttpRequest) {
     const space = getSpace(event);

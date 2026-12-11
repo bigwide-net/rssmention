@@ -80,7 +80,7 @@ describe('sending RFC-11 mentions', () => {
         };
         processorDeps.rate = async () => {
             moderated++;
-            return { risk: 0, categories: [], reason: '' };
+            return { acceptable: 1, categories: [], reason: '' };
         };
         notifyDeps.discover = async host => endpoints[host];
         notifyDeps.post = async (endpoint, source, target) => {

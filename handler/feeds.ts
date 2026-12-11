@@ -79,8 +79,9 @@ export function postsFeedHandler(format: FeedFormat) {
             if (token) {
                 const { host } = await verifyIdentityToken(token, new URL(getConfig().baseUrl).origin, true);
                 view.postsHidden = !isModerator(group, host);
-                // A personal view: no shared caches.
-                event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': 'private, no-store' };
+                // A personal view: no shared caches. Authentication-Info names the domain it is for, so that the reader
+                // knows that its token counted (an answer without it, e.g. from a cache, is everybody's).
+                event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': 'private, no-store', 'Authentication-Info': `identity="${host}"` };
             }
             event.responseHeaders = { ...event.responseHeaders, 'WWW-Authenticate': 'Bearer identity="optional"', Vary: 'Authorization' };
         }

@@ -8,12 +8,12 @@ import { IncomingHttpRequest, RawResponse } from './lib/server-common';
 import { log as rootLog, LogContext } from './lib/log';
 import { Config, getConfig, setConfig } from './lib/config';
 import { startStatusCleanup } from './lib/status';
-import { commentHandler, mentionHandler, statusHandler } from './handler/mention';
+import { commentHandler, mentionHandler, startRerating, statusHandler } from './handler/mention';
 import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, feedPostRepliesHandler, postsFeedHandler, submissionsHandler } from './handler/feeds';
 import {
     approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
 } from './handler/admin';
-import { forumAboutHandler, forumHomepageHandler, forumIconHandler, forumPageHandler, groupIconHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
+import { forumAboutHandler, forumHomepageHandler, forumIconHandler, forumPageHandler, groupIconHandler, tosHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
 import { hubGetHandler, hubHandler, hubPublishHandler } from './handler/websub';
 import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
@@ -81,8 +81,9 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.use(express.urlencoded({ extended: false, limit: '16kb' }));
     app.use(express.json({ limit: '64kb' }));
     // Feeds and status pages are public and read by web clients; no credentials are involved.
-    // WWW-Authenticate: readers learn from it that the moderation queue takes identity tokens (RFC-10).
-    app.use(cors({ origin: '*', exposedHeaders: ['Location', 'Link', 'WWW-Authenticate'] }));
+    // WWW-Authenticate: readers learn from it that the moderation queue takes identity tokens (RFC-10);
+    // Authentication-Info: for which domain a feed answered a token (RFC-4 restricted posts).
+    app.use(cors({ origin: '*', exposedHeaders: ['Location', 'Link', 'WWW-Authenticate', 'Authentication-Info'] }));
     const rateLimiter = createRateLimitMiddleware({ maxPerIpPerMinute: 60 });
     app.use(rateLimiter);
     const finishHappyServerInit = options.happyServer !== false ? initHappyServer(app, { vitals: {} }) : undefined;
@@ -103,6 +104,7 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/websub', wrapHandlerExpress(hubGetHandler));
 
     app.get('/groups/:group/icon.:ext', wrapHandlerExpress(groupIconHandler));
+    app.get('/groups/:group/tos.:ext', wrapHandlerExpress(tosHandler));
     app.get('/groups/:group/posts.json', wrapHandlerExpress(postsFeedHandler('json')));
     app.get('/groups/:group/posts.xml', wrapHandlerExpress(postsFeedHandler('xml')));
     app.get('/groups/:group/archive/:file', wrapHandlerExpress(archiveFeedHandler));
@@ -133,6 +135,7 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     // Comments (and mentions) for feeds hosted elsewhere
     app.get('/comments/:feed/post/:file', wrapHandlerExpress(feedPostRepliesHandler));
     app.get('/comments/:feed/comment/:file', wrapHandlerExpress(feedCommentRepliesHandler));
+    app.get('/comments/:feed/tos.:ext', wrapHandlerExpress(tosHandler));
     app.get('/comments/:feed/submissions.json', wrapHandlerExpress(submissionsHandler('json')));
     app.get('/comments/:feed/submissions.xml', wrapHandlerExpress(submissionsHandler('xml')));
     app.post('/comments/:feed/comment', wrapHandlerExpress(commentHandler));
@@ -164,6 +167,7 @@ export function startController(config: Config) {
     console.log('Starting feedboard');
     setConfig(config);
     startStatusCleanup();
+    startRerating();
     const app = createApp();
     app.listen(getConfig().port, '0.0.0.0', () => {
         console.log(`feedboard running on http://localhost:${config.port}, public URL ${config.baseUrl}`);

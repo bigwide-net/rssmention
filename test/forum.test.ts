@@ -247,6 +247,24 @@ describe('forums', () => {
             await request(app()).get('/groups/a/icon.png').expect(404);
         });
 
+        it('serves terms of service that are files at /groups/<id>/tos.<ext>, and gives their URL; URLs stay as they are', async () => {
+            writeFileSync(path.join(dir, 'tos.md'), '# Terms\n\nBe nice.\n');
+            setConfig(parse(TWO, { varDir: dir, groups: { a: { ...group('Group A'), tos: 'tos.md' }, b: { ...group('Group B'), tos: 'https://b.example/tos.html' }, c: group('Group C') } }));
+            const feed = (id: string, format: string) => request(app()).get(`/groups/${id}/posts.${format}`).expect(200);
+            expect((await feed('a', 'json')).body._submissions.tos).toBe('https://rm.example/groups/a/tos.md');
+            expect((await feed('a', 'xml')).text).toContain('<rm:tos>https://rm.example/groups/a/tos.md</rm:tos>');
+            expect((await feed('b', 'json')).body._submissions.tos).toBe('https://b.example/tos.html');
+            const tos = await request(app()).get('/groups/a/tos.md').expect(200);
+            expect(tos.headers['content-type']).toBe('text/markdown; charset=utf-8');
+            expect(tos.headers['access-control-allow-origin']).toBe('*');
+            expect(tos.text).toBe('# Terms\n\nBe nice.\n');
+            await request(app()).get('/groups/a/tos.html').expect(404);
+            await request(app()).get('/groups/b/tos.md').expect(404);
+            expect(() => parse(undefined, { groups: { a: { ...group('A'), tos: 'tos.pdf' } } })).toThrow(/groups\.a\.tos must be an http\(s\) URL or a file/);
+            expect(() => parse(undefined, { groups: { a: { ...group('A'), tos: 'ftp://x.example/tos.md' } } })).toThrow(/groups\.a\.tos must be an http\(s\) URL/);
+            expect(() => parse(undefined, { groups: { a: { ...group('A'), tos: 'missing.md' } } })).toThrow(/cannot read missing.md/);
+        });
+
         it('rejects group icons that are no images', () => {
             expect(() => parse(undefined, { groups: { a: { ...group('A'), icon: 'index.md' } } })).toThrow(/groups\.a\.icon must be an image/);
             expect(() => parse(undefined, { groups: { a: { ...group('A'), icon: 'missing.png' } } })).toThrow(/cannot read missing.png/);

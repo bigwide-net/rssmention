@@ -7,6 +7,7 @@ import path from 'path';
 import request from 'supertest';
 import { createApp } from '../controller';
 import { clearIdentityCaches, identityDeps, PUPS_REL } from '../lib/identity';
+import { rerateUnrated, RERATE_MAX_TIMES } from '../handler/mention';
 import { processorDeps } from '../lib/processor';
 import { whenIdle } from '../lib/queue';
 import { clearStatuses } from '../lib/status';
@@ -52,7 +53,7 @@ describe('moderation queue', () => {
     let app: ReturnType<typeof createApp>;
     let sources: Record<string, { status: number, body: string }>;
     let fetched: string[];
-    let rating: { risk: number, categories: string[], reason: string } | undefined;
+    let rating: { acceptable: number, categories: string[], reason: string } | undefined;
     const originalDeps = { ...processorDeps };
     const originalIdentityDeps = { ...identityDeps };
 
@@ -140,22 +141,77 @@ describe('moderation queue', () => {
             expect((await queue()).body.items.map((i: any) => i.id)).toEqual([guid]);
         });
 
-        it('ai publishes below autoApproveBelow and keeps the rating', async () => {
-            setup({ mode: 'ai', autoApproveBelow: 0.2 });
-            rating = { risk: 0.1, categories: [], reason: 'Fine.' };
+        it('ai publishes above autoApproveAbove and keeps the rating', async () => {
+            setup({ mode: 'ai', autoApproveAbove: 0.8 });
+            rating = { acceptable: 0.9, categories: [], reason: 'Fine.' };
             const { guid, status } = await submitPost();
             expect(status).toMatchObject({ status: 'success' });
             expect((await request(app).get(`/groups/twowaves/admin/items/${guid}`).set(admin)).body.item._rssmention.moderation).toEqual(rating);
         });
 
-        it('ai queues at or above autoApproveBelow, with the rating for the moderators', async () => {
-            setup({ mode: 'ai', autoApproveBelow: 0.2 });
-            rating = { risk: 0.2, categories: ['spam'], reason: 'Looks like an ad.' };
+        it('ai queues at or below autoApproveAbove, with the rating for the moderators', async () => {
+            setup({ mode: 'ai', autoApproveAbove: 0.8 });
+            rating = { acceptable: 0.8, categories: ['spam'], reason: 'Looks like an ad.' };
             const { status } = await submitPost();
             expect(status).toEqual({ status: 'pending' });
             const item = (await queue()).body.items[0];
-            expect(item._actions.actions).toContainEqual({ type: 'display', text: 'Post from @alice.example. Auto-moderation: 20 % likely unacceptable. Looks like an ad.', style: 'fine', group: 'about' });
-            expect(item.content_html).toContain('20 % likely unacceptable');
+            expect(item._actions.actions).toContainEqual({ type: 'display', text: 'Post from @alice.example. Auto-moderation: 80 % likely acceptable. Looks like an ad.', style: 'fine', group: 'about' });
+            expect(item.content_html).toContain('80 % likely acceptable');
+        });
+
+        it('publishes what moderators submit at once, without a rating and without review, in every mode', async () => {
+            let rated = 0;
+            processorDeps.rate = async () => (rated++, { acceptable: 0, categories: [], reason: '' });
+            for (const mode of ['ai', 'manual']) {
+                setup({ mode, review: true }, {}, { moderators: ['mod.example', 'alice.example'] });
+                const { guid, status } = await submitPost();
+                expect(status).toMatchObject({ status: 'success' });
+                expect((await request(app).get(`/groups/twowaves/admin/items/${guid}`).set(admin)).body.item._rssmention.moderation).toBeUndefined();
+                expect((await queue()).body.items).toEqual([]);
+            }
+            expect(rated).toBe(0);
+            // A global moderator too; everybody else is rated.
+            setup({ mode: 'ai' }, {}, {}, { moderators: ['alice.example'] });
+            expect((await submitPost()).status).toMatchObject({ status: 'success' });
+            setup({ mode: 'ai' });
+            expect((await submitPost()).status).toEqual({ status: 'pending' });
+            expect(rated).toBe(1);
+        });
+
+        it('rates again, in the background, what the model could not rate, and publishes it if acceptable', async () => {
+            setup({ mode: 'ai', autoApproveAbove: 0.8 });
+            const { guid, status } = await submitPost();
+            expect(status).toEqual({ status: 'pending' });
+            // Still no rating: waits, until RERATE_MAX_TIMES are used up.
+            let rated = 0;
+            processorDeps.rate = async () => (rated++, undefined);
+            for (let i = 0; i <= RERATE_MAX_TIMES; i++) {
+                await rerateUnrated();
+                await whenIdle();
+            }
+            expect(rated).toBe(RERATE_MAX_TIMES);
+            expect((await queue()).body.items.map((i: any) => i.id)).toEqual([guid]);
+
+            const BOB = 'https://bob.example/feed.xml';
+            sources[BOB] = { status: 200, body: rssFeed([alicePost({ guid: 'p2', title: 'Second', account: '@bob.example', author: 'Bob' })]) };
+            const second = (await submit(BOB, `${G}/posts.xml`)).guid;
+            processorDeps.rate = async () => ({ acceptable: 0.99, categories: [], reason: 'Fine.' });
+            await rerateUnrated();
+            await whenIdle();
+            expect((await request(app).get(`/groups/twowaves/status/${second}`)).body).toMatchObject({ status: 'success' });
+            expect((await posts()).map((i: any) => i.id)).toEqual([second]);
+            expect((await queue()).body.items.map((i: any) => i.id)).toEqual([guid]);
+        });
+
+        it('rates again only what has no rating', async () => {
+            setup({ mode: 'ai', autoApproveAbove: 0.8 });
+            rating = { acceptable: 0.5, categories: [], reason: 'Hm.' };
+            await submitPost();
+            let rated = 0;
+            processorDeps.rate = async () => (rated++, rating);
+            await rerateUnrated();
+            await whenIdle();
+            expect(rated).toBe(0);
         });
 
         it('ai queues without a rating if the model could not rate', async () => {
@@ -226,6 +282,7 @@ describe('moderation queue', () => {
             expect(res.status).toBe(401);
             expect(res.headers['www-authenticate']).toBe('Bearer realm="Two Waves RSS Discussion: moderation queue", identity="required"');
             expect(res.headers['access-control-expose-headers']).toContain('WWW-Authenticate');
+            expect(res.headers['access-control-expose-headers']).toContain('Authentication-Info');
         });
 
         it('is only for the space\'s moderators and the global ones', async () => {
@@ -355,13 +412,13 @@ describe('moderation queue', () => {
         });
 
         it('are dropped when a later version of the item is published', async () => {
-            setup({ mode: 'ai', autoApproveBelow: 0.5 }, {}, { submissionRules: { general: { allowEdit: true } } });
-            rating = { risk: 0, categories: [], reason: '' };
+            setup({ mode: 'ai', autoApproveAbove: 0.5 }, {}, { submissionRules: { general: { allowEdit: true } } });
+            rating = { acceptable: 1, categories: [], reason: '' };
             const { guid } = await submitPost();
-            rating = { risk: 0.9, categories: [], reason: '' };
+            rating = { acceptable: 0.1, categories: [], reason: '' };
             expect((await submitPost({ title: 'Risky' })).status).toEqual({ status: 'pending' });
             expect((await queue()).body.items).toHaveLength(1);
-            rating = { risk: 0, categories: [], reason: '' };
+            rating = { acceptable: 1, categories: [], reason: '' };
             expect((await submitPost({ title: 'Fine' })).status).toMatchObject({ status: 'success' });
             expect((await queue()).body.items).toEqual([]);
             expect((await posts()).map((i: any) => [i.id, i.title])).toEqual([[guid, 'Fine']]);
@@ -379,18 +436,18 @@ describe('moderation queue', () => {
         });
 
         it('describe replies and edits in the queue', async () => {
-            setup({ mode: 'ai', autoApproveBelow: 0.5 });
-            rating = { risk: 0, categories: [], reason: '' };
+            setup({ mode: 'ai', autoApproveAbove: 0.5 });
+            rating = { acceptable: 1, categories: [], reason: '' };
             const { guid: post } = await submitPost();
             const target = `${G}/posts.json#${post}`;
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', target)]) };
             const { guid: c1 } = await submit(`${BOB}#c1`, target);
-            rating = { risk: 0.9, categories: [], reason: '' };
+            rating = { acceptable: 0.1, categories: [], reason: '' };
             const reply = `${G}/comments/${post}/comments.json#${c1}`;
             sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', target), bobComment('r1', reply)]) };
             await submit(`${BOB}#r1`, reply);
             const [item] = (await queue()).body.items;
-            expect(item._actions.actions[0]).toEqual({ type: 'display', text: 'Reply from @bob.example. Auto-moderation: 90 % likely unacceptable.', style: 'fine', group: 'about' });
+            expect(item._actions.actions[0]).toEqual({ type: 'display', text: 'Reply from @bob.example. Auto-moderation: 10 % likely acceptable.', style: 'fine', group: 'about' });
             // Comments start with the "In reply to" line. A reply to a comment: no feed title, so it shows the address
             expect(item._source.inReplyTo).toEqual({ value: reply });
             expect(item.content_html).toMatch(/^<p class="without-extension-source-inreplyto">In reply to <a href="([^"]+)">\1<\/a><\/p>/);
@@ -424,13 +481,17 @@ describe('moderation queue', () => {
             expect(anonymous.headers['www-authenticate']).toBe('Bearer identity="optional"');
             expect(anonymous.headers.vary).toContain('Authorization');
             expect(anonymous.body._submissions.policies.posts).toMatchObject({ restricted: true });
+            // Not for anybody in particular: the reader learns nothing about its domain from it.
+            expect(anonymous.headers['authentication-info']).toBeUndefined();
 
             const moderator = await feed(read('mod.example'));
             expect(moderator.headers['cache-control']).toBe('private, no-store');
+            expect(moderator.headers['authentication-info']).toBe('identity="mod.example"');
             expect(moderator.body._submissions.policies.posts).toMatchObject({ restricted: true });
             expect((await feed(read('global.example'))).body._submissions.policies.posts).toBeDefined();
 
             const other = await feed(read('other.example'));
+            expect(other.headers['authentication-info']).toBe('identity="other.example"');
             expect(other.body._submissions.policies.posts).toBeUndefined();
             expect(other.body._submissions.policies.comments).toBeDefined();
             expect((await feed(read('other.example'), 'xml')).text).not.toContain('type="posts"');
@@ -449,15 +510,15 @@ describe('moderation queue', () => {
 
     describe('review', () => {
         it('puts items that auto-moderation published into the queue, if configured', async () => {
-            setup({ mode: 'ai', autoApproveBelow: 0.5, review: true });
-            rating = { risk: 0.03, categories: [], reason: 'Friendly.' };
+            setup({ mode: 'ai', autoApproveAbove: 0.5, review: true });
+            rating = { acceptable: 0.97, categories: [], reason: 'Friendly.' };
             const { guid, status } = await submitPost();
             expect(status).toMatchObject({ status: 'success' });
             expect(await posts()).toHaveLength(1);
             const [item] = (await queue()).body.items;
             expect(item.id).toBe(guid);
             expect(item._actions.actions).toEqual([
-                { type: 'display', text: 'Post from @alice.example. Published by auto-moderation: 3 % likely unacceptable. Friendly.', style: 'fine', group: 'about' },
+                { type: 'display', text: 'Post from @alice.example. Published by auto-moderation: 97 % likely acceptable. Friendly.', style: 'fine', group: 'about' },
                 { template: 'dismiss', group: 'decide' },
                 { type: 'button', label: 'Reject', dialog: 'remove-post', group: 'decide' },
             ]);
@@ -472,8 +533,8 @@ describe('moderation queue', () => {
         });
 
         it('shows nothing for review without the option, and works in auto mode too', async () => {
-            setup({ mode: 'ai', autoApproveBelow: 0.5 });
-            rating = { risk: 0, categories: [], reason: '' };
+            setup({ mode: 'ai', autoApproveAbove: 0.5 });
+            rating = { acceptable: 1, categories: [], reason: '' };
             await submitPost();
             expect((await queue()).body.items).toEqual([]);
             setup({ mode: 'auto', review: true });

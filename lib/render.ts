@@ -5,7 +5,7 @@ import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } fro
 import { escapeHtml } from './content';
 import { SOURCE_ABOUT, StoredItem } from './storage';
 import { stripXmlInvalid } from './sanitize';
-import { commentUrl, FeedFormat, iconUrl, mentionUrl, withoutFragment } from './urls';
+import { commentUrl, FeedFormat, iconUrl, mentionUrl, tosUrl, withoutFragment } from './urls';
 
 export const SOURCE_NS = 'http://source.scripting.com/';
 
@@ -88,7 +88,7 @@ export function submissionsJson(config: Config, space: SpaceConfig, posts = true
     return {
         about: RSSMENTION_NS,
         url: commentUrl(config, space),
-        ...(space.tos ? { tos: space.tos } : {}),
+        ...(tosUrl(config, space) ? { tos: tosUrl(config, space) } : {}),
         policies: {
             ...(space.acceptPosts && posts ? { posts: policies(space.posts) } : {}),
             ...(space.acceptComments ? { comments: policies(space.comments) } : {}),
@@ -205,7 +205,7 @@ function rssSubmissions(config: Config, space: SpaceConfig, posts = true): strin
     const policy = (type: string, rules: Record<string, string | number | boolean>) => el('rm:policies', undefined, { type, ...rules });
     return ['<rm:submissions>',
         '  ' + el('rm:url', commentUrl(config, space)),
-        space.tos ? '  ' + el('rm:tos', space.tos) : '',
+        tosUrl(config, space) ? '  ' + el('rm:tos', tosUrl(config, space)!) : '',
         space.acceptPosts && posts ? '  ' + policy('posts', policies(space.posts)) : '',
         space.acceptComments ? '  ' + policy('comments', policies(space.comments)) : '',
         space.acceptMentions ? '  ' + policy('mentions', { url: mentionUrl(config, space), republish: MENTION_REPUBLISH }) : '',

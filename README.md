@@ -55,8 +55,8 @@ The config has two kinds of targets:
   posts policy then announces `restricted: true` and `requireSocialSpec: true` ([RFC-4 restricted
   submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#restricted-submissions)).
   The posts feed then takes an optional RFC-10 read token (`WWW-Authenticate: Bearer identity="optional"`):
-  with one, the posts policy is there only if the token's domain may post, so readers can tell whether the
-  user can post (Downread finds out when the user signs in on the forum's profile).
+  with one, the posts policy is there only if the token's domain may post, and `Authentication-Info:
+  identity="<domain>"` confirms for whom the answer is, so readers can tell whether the user can post (Downread finds out when the user signs in on the forum's profile).
   With `submissionRules: { posts: false }`, the group accepts no posts at all.
   `comments.commentLimit` (default 1000) limits the comments per post, on all levels. Every post stays
   in an [archive](#archives) forever. `icon` (optional) names an image file, relative to the config file
@@ -229,13 +229,19 @@ comments and mentions alike:
 - `mode: "auto"` (the default): everything that passes the rules is published at once. No AI is involved.
 - `mode: "manual"`: everything waits in the moderation queue until a moderator approves or rejects it.
   No AI is involved.
-- `mode: "ai"`: a language model (`model`, any OpenRouter model id, default `openai/gpt-5-nano`) rates how
-  likely the submission is unacceptable, from 0 to 1, against general rules (spam, scams, illegal and
-  adult content, harassment, personal data, …) and the space's own `criteria`. Below `autoApproveBelow`
-  (default 0.1) it is published at once; everything else waits in the queue, with the rating for the
+- `mode: "ai"`: a language model (`model`, any OpenRouter model id, default `openai/gpt-5.4-nano`) rates how
+  likely the submission is acceptable, from 0 to 1, against general rules (spam, scams, illegal and
+  adult content, harassment, personal data, …) and the space's own `criteria`. Above `autoApproveAbove`
+  (default 0.9) it is published at once; everything else waits in the queue, with the rating for the
   moderators. If the model can't be asked (no `OPENROUTER_API_KEY`, network or API error, no usable
   answer) or the space's `dailyTokens` (thousands of tokens per UTC day, default 500) are used up, the
-  submission waits too. The model never rejects anything on its own.
+  submission waits too. Failures that may pass (network, timeouts, HTTP 429 or 5xx, e.g. an overloaded
+  provider) are asked again twice at once; with `fallbackModels` (default `["deepseek/deepseek-v4.1-flash-1017"]`),
+  the next of them is asked instead, after any failure. What still waits without a rating is processed again every 10
+  minutes, up to 6 times, so that the model can publish it later. The model never rejects anything on its own.
+
+In every mode, what a moderator of the space submits (the author feed is on a moderator's domain, as for
+restricted posts) is published at once, without a rating and without review.
 
 With `review: true` (modes `auto` and `ai`; default `false`), what is published without a moderator appears
 in the queue as well, for moderators who want to have a look: with the rating, if any, and a link to the
@@ -709,7 +715,7 @@ only if its author asked for `notifyReplies: false`:
 | Field | Where | Meaning |
 |---|---|---|
 | `_submissions.url` | feed | webmention endpoint for posts and comments (`…/comment`) |
-| `_submissions.tos` | feed | terms of service, if configured |
+| `_submissions.tos` | feed | terms of service, if configured: `tos` in the config is an http(s) URL, or a file relative to the config (`.md`, `.txt` or `.html`) that is served at `/groups/<id>/tos.<ext>` (or `/comments/<id>/tos.<ext>`) |
 | `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `feedboard.example.json5`). `comments` also has `commentLimit`, the maximum number of comments per post, and `maxDepth` |
 | `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `url` is the mention endpoint (`…/mention`), `republish` is always `"link"`. Not part of RFC-4 yet |
 | `_submissions.republish` | feed | always `"full"`: submissions are republished in full in this feed |
