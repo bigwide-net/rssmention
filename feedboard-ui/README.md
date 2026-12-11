@@ -82,7 +82,7 @@ it). The answer is kept in the browser's localStorage for 7 days.
   | | Used for |
   | --- | --- |
   | links with `rel` `https://bigwide.net/ns/feed` | The boards, in their order: JSON Feeds on any host. The link's `titles` (the forum's language, else `default`) name them, else the feed's title. Links of another type (RSS) are left out. |
-  | links with `rel` `https://bigwide.net/ns/webpup-pages` | Markdown files of the same origin. The one with the property `https://bigwide.net/ns/webpup-homepage` is the home page, on the start page; the others are tabs, unless `https://bigwide.net/ns/webpup-hidden` is `"true"` (then only linked). |
+  | links with `rel` `https://bigwide.net/ns/pages` (or the former `…/webpup-pages`) | Markdown files of the same origin. The one with the property `https://bigwide.net/ns/webpup-homepage` is the home page, on the start page; the others are tabs, unless `https://bigwide.net/ns/webpup-hidden` is `"true"` (then only linked). |
   | `https://bigwide.net/ns/title`, `…/name` | The forum's name |
   | `https://bigwide.net/ns/summary` | The line under the name, and the meta description |
   | `https://bigwide.net/ns/avatar`, `…/banner` | The avatar (also the favicon), the banner |

@@ -126,6 +126,7 @@ describe('forums', () => {
             expect(a.headers['access-control-allow-origin']).toBe('*');
             expect(a.body).toEqual({
                 properties: {
+                    'https://bigwide.net/ns/profile-type': 'forum',
                     'https://bigwide.net/ns/title': 'Forum A',
                     'https://bigwide.net/ns/summary': 'All about A',
                     'https://bigwide.net/ns/avatar': 'https://a.example/icon.png',
@@ -136,12 +137,12 @@ describe('forums', () => {
                     queueLink('b', 'Group B'),
                     queueLink('a', 'Group A'),
                     COMBINED_QUEUE,
-                    { rel: 'https://bigwide.net/ns/webpup-pages', type: 'text/markdown', href: 'https://a.example/index.md',
+                    { rel: 'https://bigwide.net/ns/pages', type: 'text/markdown', href: 'https://a.example/index.md',
                         properties: { 'https://bigwide.net/ns/webpup-homepage': 'true' } },
                 ],
             });
             const b = await hostMeta({ Host: 'B.example:443' }).expect(200);
-            expect(b.body).toEqual({ properties: { 'https://bigwide.net/ns/title': 'Forum B' }, links: [feedLink('c', 'Group C'), queueLink('c', 'Group C'), COMBINED_QUEUE] });
+            expect(b.body).toEqual({ properties: { 'https://bigwide.net/ns/profile-type': 'forum', 'https://bigwide.net/ns/title': 'Forum B' }, links: [feedLink('c', 'Group C'), queueLink('c', 'Group C'), COMBINED_QUEUE] });
             await hostMeta({ Host: 'c.example' }).expect(404);
         });
 
@@ -208,7 +209,7 @@ describe('forums', () => {
         it('serves the "*" forum to all other hosts, with their own address (local testing)', async () => {
             setConfig(parse([...TWO, { host: '*', name: 'Local', avatar: 'avatar.PNG' }]));
             const res = await hostMeta({ Host: 'localhost:3040' }).expect(200);
-            expect(res.body.properties).toEqual({ 'https://bigwide.net/ns/title': 'Local', 'https://bigwide.net/ns/avatar': 'http://localhost:3040/icon.png' });
+            expect(res.body.properties).toEqual({ 'https://bigwide.net/ns/profile-type': 'forum', 'https://bigwide.net/ns/title': 'Local', 'https://bigwide.net/ns/avatar': 'http://localhost:3040/icon.png' });
             expect((await hostMeta({ Host: 'b.example' })).body.properties['https://bigwide.net/ns/title']).toBe('Forum B');
         });
 

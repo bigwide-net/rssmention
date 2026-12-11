@@ -7,8 +7,10 @@ import { isName } from './router';
 const NS = 'https://bigwide.net/ns/';
 /** RFC-7: a feed of the site. On a feedboard forum, the posts feed of a group: a board. */
 export const FEED_REL = NS + 'feed';
-/** RFC-6 pages: Markdown files shown as pages, in the order of the links. */
-export const PAGES_REL = NS + 'webpup-pages';
+/** RFC-15 pages: Markdown files shown as pages, in the order of the links. */
+export const PAGES_REL = NS + 'pages';
+/** Their rel before RFC-15 renamed it: still read, for a transition period. */
+export const LEGACY_PAGES_REL = NS + 'webpup-pages';
 /** A page that is only linked (e.g. an imprint, from the footer): not in the navigation. */
 export const HIDDEN_PROP = NS + 'webpup-hidden';
 /** The forum's home page: shown above the boards on the start page, not as a page of its own. */
@@ -292,7 +294,7 @@ const nameOfPage = (url: string) => slug(decodeURIComponent(new URL(url).pathnam
 /** The pages registered in host-meta.json, loaded; the one with HOMEPAGE_PROP is the home page. */
 async function loadPages(hm: HostMeta | undefined, origin: string, language?: string): Promise<{pages: SitePage[], homepage?: MarkdownFile}> {
     const urls = new Set<string>();
-    const found = (Array.isArray(hm?.links) ? hm!.links : []).filter(l => l?.rel == PAGES_REL)
+    const found = (Array.isArray(hm?.links) ? hm!.links : []).filter(l => l?.rel == PAGES_REL || l?.rel == LEGACY_PAGES_REL)
         .map(link => ({link, url: ownUrl(link.href, origin)}))
         .filter((p): p is {link: HostMetaLink, url: string} => !!p.url && !urls.has(p.url) && !!urls.add(p.url));
     const texts = await Promise.all(found.map(p => getText(p.url, MD_ACCEPT)));

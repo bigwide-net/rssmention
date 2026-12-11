@@ -1,6 +1,6 @@
 // The forums (config.forums): groups as the boards of a site, each forum on a host of its own. The request's
-// host picks the forum. /.well-known/host-meta.json describes it with the site properties of RFC-6 and lists
-// its boards (RFC-7): the feeds of its groups and feeds on other servers, so that clients find all of them from
+// host picks the forum. /.well-known/host-meta.json describes it with the site properties of RFC-15 (profile type
+// `forum`) and lists its boards (RFC-15 feed links): the feeds of its groups and feeds on other servers, so that clients find all of them from
 // the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar and /.well-known/about.md its
 // profile. With config.ui, the host also serves the web
 // interface, feedboard-ui, at / and /p/*.
@@ -13,9 +13,12 @@ import { getSpace } from './mention';
 
 export const NS = 'https://bigwide.net/ns/';
 export const FEED_REL = NS + 'feed';
-export const PAGES_REL = NS + 'webpup-pages';
+// The site's pages (RFC-15; formerly webpup-pages).
+export const PAGES_REL = NS + 'pages';
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
 export const ACCESS_PROP = NS + 'access';
+// What kind of site the host is (RFC-15 "Profile types"): a forum's is `forum`.
+export const PROFILE_TYPE_PROP = NS + 'profile-type';
 // Who may post to a feed, and how (RFC-4 "Announcing in host-meta.json").
 const POSTING_PROP = NS + 'posting';
 const POSTING_VIA_PROP = NS + 'posting-via';
@@ -79,7 +82,7 @@ function setFileHeaders(event: IncomingHttpRequest) {
  *  `restricted` feeds, the groups' moderation queues and the combined queue. */
 export function hostMeta(forum: ForumConfig, origin: string) {
     const config = getConfig();
-    const properties: Record<string, string> = { [NS + 'title']: forum.name };
+    const properties: Record<string, string> = { [PROFILE_TYPE_PROP]: 'forum', [NS + 'title']: forum.name };
     if (forum.description) properties[NS + 'summary'] = forum.description;
     if (forum.avatar) properties[NS + 'avatar'] = `${origin}/icon.${forum.avatar.ext}`;
     const groups = forum.groups.map(id => config.groups[id]);

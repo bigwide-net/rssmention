@@ -155,10 +155,10 @@ feedboard-ui shows only JSON Feeds, and only if their server allows CORS. The fi
 are read at startup. On each forum's host, feedboard serves:
 
 - `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
-  in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#site-properties)
-  of RFC-6 (`https://bigwide.net/ns/title`, `…/summary`, `…/avatar`), and its boards in their order, with the
+  in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#site-properties)
+  of RFC-15 (the profile type `https://bigwide.net/ns/profile-type`: `forum`, `…/title`, `…/summary`, `…/avatar`), and its boards in their order, with the
   link relation `https://bigwide.net/ns/feed` of
-  [RFC-7](https://github.com/bigwide-net/RFCs/blob/main/RFC-7-Feed-Publishing-with-PUPS.md#registering-feeds-in-host-metajson):
+  [RFC-15](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#feeds):
   the JSON Feeds of its groups' posts, with the group's name as the title, and the feeds on other servers. Groups that accept posts say so with the link properties
   `https://bigwide.net/ns/posting` (`open`, or `restricted` for groups where only the moderators post) and
   `https://bigwide.net/ns/posting-via` (`feed-submissions`) of
@@ -215,7 +215,7 @@ proxies, `X-Forwarded-Host` and `X-Forwarded-Proto` count, else `Host` and the c
     { "rel": "https://bigwide.net/ns/feed", "type": "application/feed+json",
       "href": "https://feedboard.twowavesandadot.blog/groups/twowaves/posts.json", "titles": { "default": "Two Waves RSS Discussion" } },
     …
-    { "rel": "https://bigwide.net/ns/webpup-pages", "type": "text/markdown", "href": "https://forum.twowavesandadot.blog/index.md",
+    { "rel": "https://bigwide.net/ns/pages", "type": "text/markdown", "href": "https://forum.twowavesandadot.blog/index.md",
       "properties": { "https://bigwide.net/ns/webpup-homepage": "true" } }
   ]
 }
