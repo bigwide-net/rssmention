@@ -274,8 +274,9 @@ submission, a small line with where it comes from and the rating, and RFC-9 acti
 **Reject**, which asks for an optional reason in a dialog (**Accept** and **Reject** for entries for review). The buttons need an action token (`identity: true`); read tokens get `403`
 (`insufficient_scope`), and each action token is good for one request. Readers without RFC-9 see a short
 note instead (`class="without-extension-actions"`). The tokens are checked as RFC-10 says: `aud` must be
-the origin of `baseUrl`, and the signing key is found through the domain's `host-meta.json`, its PUPS
-configuration document (`issuer`, `jwks_uri`) and its JWK Set. The admin token works as well, with the
+the origin of `baseUrl`, and the signing key is found through the domain's `host-meta.json`: its link
+with the relation `https://bigwide.net/ns/identity-keys` leads to the JWK Set and names the issuer. The
+domain needs no PUPS server for that. The admin token works as well, with the
 admin endpoints below.
 
 **The combined queue** at `/queue.json` (below `baseUrl`, not below a space) has the entries of all

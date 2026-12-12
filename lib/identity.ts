@@ -1,7 +1,8 @@
-// Checking RFC-10 identity tokens: short-lived JWTs (RFC 9068, RS256) that a user's PUPS server signs to
-// prove to feedboard that its owner acts, e.g. a moderator who reads the moderation queue or approves
-// a submission. The issuer is found from the domain in `sub`: its host-meta.json names the PUPS
-// configuration document (RFC-6), whose `issuer` must equal `iss` and whose `jwks_uri` has the keys.
+// Checking RFC-10 identity tokens: short-lived JWTs (RFC 9068, RS256) that the issuer of a user's domain
+// signs to prove to feedboard that the domain's owner acts, e.g. a moderator who reads the moderation
+// queue or approves a submission. The issuer is found from the domain in `sub`: its host-meta.json has
+// a link to the JWK Set with the keys, which also names the issuer that `iss` must equal. The issuer may
+// be a PUPS server (RFC-6) or anything else that the domain names there.
 // The cheap checks come first, so that a bad token never makes the server fetch anything.
 import { createPublicKey, KeyObject, verify } from 'crypto';
 import { isIP } from 'net';
@@ -10,7 +11,10 @@ import { FetchError, httpRequest } from './fetch';
 import { log as rootLog } from './log';
 import { time } from './server-common';
 
-export const PUPS_REL = 'https://bigwide.net/ns/personal-storage';
+// The link in host-meta.json to the JWK Set of the domain's identity tokens, and the link's property with
+// the issuer (RFC-10 "Announcing the keys").
+export const IDENTITY_KEYS_REL = 'https://bigwide.net/ns/identity-keys';
+export const ISSUER_PROP = 'https://bigwide.net/ns/issuer';
 // Seconds of clock skew allowed for exp and iat.
 const SKEW = 60;
 const MAX_ACTION_LIFETIME = 300;
@@ -124,7 +128,7 @@ const isHttpsUrl = (v: unknown): v is string => {
     }
 };
 
-// The issuer and the JWK Set URL of a domain: host-meta.json -> PUPS link -> configuration document.
+// The issuer and the JWK Set URL of a domain, from the first link to its keys in host-meta.json.
 async function discover(host: string): Promise<{ issuer: string, jwksUri: string }> {
     const hostMeta = `https://${host}/.well-known/host-meta.json`;
     const now = time.now().getTime();
@@ -133,19 +137,18 @@ async function discover(host: string): Promise<{ issuer: string, jwksUri: string
         if (discoveries.length >= MAX_DISCOVERIES_PER_MINUTE) throw invalid('Too many new domains at the moment; try again in a minute');
         discoveries.push(now);
     }
-    let config;
+    let meta;
     try {
-        const meta = await cachedJson(hostMeta);
-        const link = Array.isArray(meta?.links) ? meta.links.find((l: any) => l?.rel == PUPS_REL) : undefined;
-        if (!isHttpsUrl(link?.href)) throw new FetchError(`${hostMeta} has no https link with the relation ${PUPS_REL}`);
-        config = await cachedJson(link.href);
+        meta = await cachedJson(hostMeta);
     } catch (err: any) {
         log.info('Discovery of {0} failed: {1}', host, err.message);
-        throw invalid(`The PUPS server of ${host} could not be found: ${err.message}`);
+        throw invalid(`The keys of ${host} could not be found: ${err.message}`);
     }
-    if (typeof config?.issuer != 'string' || !isHttpsUrl(config?.jwks_uri))
-        throw invalid(`The PUPS server of ${host} issues no identity tokens`);
-    return { issuer: config.issuer, jwksUri: config.jwks_uri };
+    const link = Array.isArray(meta?.links) ? meta.links.find((l: any) => l?.rel == IDENTITY_KEYS_REL) : undefined;
+    const issuer = link?.properties?.[ISSUER_PROP];
+    if (!isHttpsUrl(link?.href) || typeof issuer != 'string' || !issuer)
+        throw invalid(`${host} issues no identity tokens: ${hostMeta} has no link with the relation ${IDENTITY_KEYS_REL}, an https href and the property ${ISSUER_PROP}`);
+    return { issuer, jwksUri: link.href };
 }
 
 // The RSA key with the given kid from the JWK Set, fetched again (at most every 5 minutes) if it lacks it.
@@ -227,7 +230,7 @@ export async function verifyIdentityToken(token: string, audience: string, read:
     if (!host) throw invalid('The token\'s sub is not an identity URL like https://tim.example.com/');
 
     const { issuer, jwksUri } = await discover(host);
-    if (issuer != claims.iss) throw invalid(`The token was not issued by the PUPS server of ${host}`);
+    if (issuer != claims.iss) throw invalid(`The token was not issued by the issuer of ${host}`);
     const key = await signingKey(jwksUri, header.kid);
     if (!verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], 'base64url')))
         throw invalid('The token\'s signature is not valid');

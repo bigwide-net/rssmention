@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import request from 'supertest';
 import { createApp } from '../controller';
-import { clearIdentityCaches, identityDeps, PUPS_REL } from '../lib/identity';
+import { clearIdentityCaches, IDENTITY_KEYS_REL, identityDeps, ISSUER_PROP } from '../lib/identity';
 import { rerateUnrated, RERATE_MAX_TIMES } from '../handler/mention';
 import { processorDeps } from '../lib/processor';
 import { whenIdle } from '../lib/queue';
@@ -18,11 +18,19 @@ const ALICE = 'https://alice.example/feed.xml';
 const BOB = 'https://bob.example/feed.json';
 const AUD = 'https://rm.example';
 
-// RFC-10 issuers: each host's PUPS server, found through its host-meta.json.
+// RFC-10 issuers: each host's host-meta.json links its JWK Set and names its issuer. pupsonly.example has a
+// PUPS server (RFC-6) that issues no identity tokens, and nometa.example no host-meta.json at all.
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const otherKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const documents = (host: string): Record<string, any> => ({
-    [`https://${host}/.well-known/host-meta.json`]: { links: [{ rel: PUPS_REL, href: `https://${host}/pups/config.json` }] },
+    [`https://${host}/.well-known/host-meta.json`]: {
+        links: [
+            { rel: 'https://bigwide.net/ns/personal-storage', href: `https://${host}/pups/config.json` },
+            ...(host == 'pupsonly.example' ? [] : [{
+                rel: IDENTITY_KEYS_REL, type: 'application/jwk-set+json', href: `https://${host}/pups/jwks.json`, properties: { [ISSUER_PROP]: `https://${host}/pups` },
+            }]),
+        ],
+    },
     [`https://${host}/pups/config.json`]: { issuer: `https://${host}/pups`, jwks_uri: `https://${host}/pups/jwks.json` },
     [`https://${host}/pups/jwks.json`]: { keys: [{ ...keys.publicKey.export({ format: 'jwk' }), kid: 'k1', use: 'sig', alg: 'RS256' }] },
 });
@@ -77,7 +85,7 @@ describe('moderation queue', () => {
         identityDeps.fetchJson = async (url: string) => {
             fetched.push(url);
             const host = new URL(url).hostname;
-            const doc = host == 'nopups.example' ? undefined : documents(host)[url];
+            const doc = host == 'nometa.example' ? undefined : documents(host)[url];
             if (!doc) throw new Error(`${url} returned HTTP 404`);
             return { json: doc };
         };
@@ -303,18 +311,28 @@ describe('moderation queue', () => {
             expect(fetched).toEqual([]);
         });
 
-        it('rejects tokens that the domain\'s PUPS server did not sign', async () => {
+        it('rejects tokens that the domain\'s issuer did not sign', async () => {
             expect((await queue(token({ key: otherKeys.privateKey }))).body.message).toBe('The token\'s signature is not valid');
-            expect((await queue(token({ iss: 'https://evil.example/pups' }))).body.message).toBe('The token was not issued by the PUPS server of mod.example');
-            const res = await queue(token({ host: 'nopups.example' }));
+            expect((await queue(token({ iss: 'https://evil.example/pups' }))).body.message).toBe('The token was not issued by the issuer of mod.example');
+            const res = await queue(token({ host: 'nometa.example' }));
             expect(res.status).toBe(401);
-            expect(res.body.message).toContain('The PUPS server of nopups.example could not be found');
+            expect(res.body.message).toContain('The keys of nometa.example could not be found');
+        });
+
+        it('finds the keys through the link in host-meta.json alone, not through a PUPS server', async () => {
+            const res = await queue(token({ host: 'pupsonly.example' }));
+            expect(res.status).toBe(401);
+            expect(res.body.message).toContain('pupsonly.example issues no identity tokens');
+            expect(fetched).toEqual(['https://pupsonly.example/.well-known/host-meta.json']);
+            fetched = [];
+            expect((await queue()).status).toBe(200);
+            expect(fetched).toEqual(['https://mod.example/.well-known/host-meta.json', 'https://mod.example/pups/jwks.json']);
         });
 
         it('caches the discovery', async () => {
             await queue();
             await queue();
-            expect(fetched).toHaveLength(3);
+            expect(fetched).toHaveLength(2);
         });
 
         it('exists for feedComments spaces too', async () => {
