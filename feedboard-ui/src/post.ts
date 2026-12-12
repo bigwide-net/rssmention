@@ -2,6 +2,7 @@
 import type { EmbedConsentApi } from '@lib/postviewer/src/embed-consent';
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
 import { loadExternalScripts } from '@lib/postviewer/src/external-scripts';
+import { markImageBlocks } from '@lib/postviewer/src/image-blocks';
 import { createPostParts } from '@lib/postviewer/src/post-card';
 import type { EmbedService } from '@lib/postviewer/src/types';
 import { boardRoute, headline, postRoute } from './board';
@@ -135,6 +136,7 @@ function postCard(item: JsonFeedItem, board: Board, archive: number | undefined,
     parts.push(actions);
 
     const card = newHtml('article', {class: 'postCard fb-post', id: 'post'}, parts);
+    markImageBlocks(card);
     if (ctx.site.config.embeds == 'off')
         stripEmbeds(card);
     return card;

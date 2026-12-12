@@ -273,6 +273,10 @@ a.fb-time:hover { text-decoration: underline; }
 .fb-attachments li::before { content: '↓'; color: var(--fb-muted); }
 .fb-attachments a { font-weight: 600; }
 .fb-attachment-details { color: var(--fb-muted); font-size: 13px; }
+/* Images are centered: those that are blocks themselves (the lead image, figures, a body's top-level
+   images), and the inline ones in blocks that hold nothing but images (markImageBlocks, .imageBlock). */
+.postImage img, .postBody > img, .postBody figure img { margin-left: auto; margin-right: auto; }
+.imageBlock { text-align: center; }
 .fb-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
 .fb-tags li { padding: 1px 9px; border-radius: 4px; background: var(--fb-tint); border: 1px solid var(--fb-line-soft); color: var(--fb-text-2); font-size: 13px; }
 .fb-post-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 14px -8px 0; padding-top: 8px; border-top: 1px solid var(--fb-line-soft); }

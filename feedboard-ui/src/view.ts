@@ -1,6 +1,7 @@
 // The page: the forum's header (avatar, name, summary), the navigation (start page, boards, pages),
 // the current page's panel, the theme selector and the footer.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
+import { markImageBlocks } from '@lib/postviewer/src/image-blocks';
 import { renderMarkdown } from '@lib/postviewer/src/markdown';
 import { archivePanel, boardCard, boardRoute, latestPanel } from './board';
 import { boardOf, type MarkdownFile, type Site } from './data';
@@ -76,6 +77,7 @@ function header(s: Site): HTMLElement {
  *  links to the Markdown file of a page go to that page. */
 export function siteMarkdown(s: Site, markdown: string, base: string): DocumentFragment {
     const fragment = renderMarkdown(markdown, base);
+    markImageBlocks(fragment);
     fragment.querySelectorAll<HTMLAnchorElement>('a[href]').forEach(a => {
         let url: URL;
         try {

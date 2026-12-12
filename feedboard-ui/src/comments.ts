@@ -4,6 +4,7 @@
 // "Show n replies" button that loads their subtree. Mentions (_mention) are shown as links.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
 import { formatPublishedTime } from '@lib/postviewer/src/format';
+import { markImageBlocks } from '@lib/postviewer/src/image-blocks';
 import { renderMarkdown } from '@lib/postviewer/src/markdown';
 import { renderSimpleHtml } from '@lib/postviewer/src/simple-html';
 import { loadFeed } from './data';
@@ -108,7 +109,9 @@ const repliesLabel = (n: number) => n == 1 ? '1 reply' : `${n.toLocaleString()} 
 function commentBody(item: JsonFeedItem, base: string): HTMLElement {
     const markdown = str(item._source?.markdown);
     const html = str(withoutReplyFallback(str(item.content_html) ?? '')) ?? (str(item.content_text) && textAsHtml(item.content_text!.trim()));
-    return newHtml('div', {class: 'fb-comment-body commentBody'}, markdown ? renderMarkdown(markdown, base) : html ? renderSimpleHtml(html, base) : []);
+    const body = newHtml('div', {class: 'fb-comment-body commentBody'}, markdown ? renderMarkdown(markdown, base) : html ? renderSimpleHtml(html, base) : []);
+    markImageBlocks(body);
+    return body;
 }
 
 /** The author: their name, linking to their site (SocialSpec handle, else the author URL), and @handle. */
