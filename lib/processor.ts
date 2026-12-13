@@ -8,13 +8,14 @@ import { depthOf, parentGuidOf, postGuidOf } from './ids';
 import { log as rootLog } from './log';
 import { autoApproves, ModeratedSubmission, ModerationRating, rateSubmission } from './moderation';
 import { notifyPublished } from './notify';
+import { classifySubmission, matchReaction } from './reactions';
 import { cleanLine, httpUrl, MAX_FAILED_CONTENT_LENGTH, MAX_FAILURE_TEXT_LENGTH, MAX_NAME_LENGTH, quote, truncate } from './sanitize';
 import { time } from './server-common';
 import { setStatus } from './status';
 import {
     addFailedComment, addFailedMention, addPublishedComment, addPublishedMention, appendToLog, deleteCommentTree, deleteMention, deletePost,
-    findComment, findPending, findPublishedPost, isReview, putInQueue, putReviewInQueue, readPostMeta, removeFromQueue, SentMention, setSource, SOURCE_ABOUT, StoredItem, updateComment,
-    updateMention, updatePublishedPost, withGroupLock, writePostMeta,
+    findComment, findPending, findPublishedPost, isReview, putInQueue, putReviewInQueue, readPostMeta, removeFromQueue, removeReactionOf, SentMention, setReaction, setSource,
+    SOURCE_ABOUT, StoredItem, updateComment, updateMention, updatePublishedPost, withGroupLock, writePostMeta,
 } from './storage';
 import { encodeGuid, itemUrl, normalizeFeedRef } from './urls';
 
@@ -299,14 +300,18 @@ export async function checkArchivePost(space: SpaceConfig, archiveUrl: string, e
     return { item, feed };
 }
 
-// Checks whether a new comment may still be added (the post or comment may have changed since acceptance).
-export async function checkCommentAllowed(space: SpaceConfig, parentGuid: string): Promise<Failure | undefined> {
-    if (!space.acceptComments) return { code: 'comments-disabled', text: 'This feed does not accept comments' };
+/**
+ * Checks whether a new comment may still be added (the post or comment may have changed since acceptance). With
+ * `reaction`, only what applies to RFC-16 reactions too: the target exists and allows comments.
+ */
+export async function checkCommentAllowed(space: SpaceConfig, parentGuid: string, reaction = false): Promise<Failure | undefined> {
+    if (!space.acceptComments && !reaction) return { code: 'comments-disabled', text: 'This feed does not accept comments' };
     const meta = await readPostMeta(space.path, postGuidOf(parentGuid));
     if (!meta) return { code: 'target-gone', text: 'The post does not exist (anymore)' };
     if (parentGuid != meta.guid && !(await findComment(space.path, parentGuid)))
         return { code: 'target-gone', text: 'The comment does not exist (anymore)' };
     if (!meta.allowComments) return { code: 'comments-disabled', text: 'Comments are disabled for this post' };
+    if (reaction) return undefined;
     if (depthOf(parentGuid) + 1 > space.comments.maxDepth)
         return { code: 'max-depth', text: `Comments can be nested at most ${space.comments.maxDepth} levels deep` };
     if (meta.total >= space.comments.commentLimit)
@@ -531,6 +536,49 @@ async function updateNotifyReplies(space: SpaceConfig, published: StoredItem, it
     log.info('Updated notifyReplies of {0}', item.id);
 }
 
+/**
+ * Processes an RFC-16 reaction (`text`, one character) or, with an empty `text`, the removal of the account's reaction
+ * to the target. Needs the socialspec account, which is the author: each account has one reaction per item. Reactions
+ * are never moderated or republished, and can always be changed and removed.
+ */
+async function processReaction(space: SpaceConfig, sub: Submission, src: SourceItem, text: string, fail: (failure: Failure) => Promise<void>): Promise<void> {
+    const what = text ? 'reaction' : 'removal of a reaction';
+    if (!src.inReplyTo)
+        return fail({ code: 'in-reply-to-missing', text: `The ${what} has no inReplyTo (source:inReplyTo / _source.inReplyTo)` });
+    if (normalizeFeedRef(src.inReplyTo, space) != normalizeFeedRef(sub.target, space))
+        return fail({ code: 'in-reply-to-mismatch', text: `inReplyTo (${quote(src.inReplyTo)}) does not match the target (${quote(sub.target)})` });
+    const { account, failure } = verifySocialSpec(src.socialSpec, sub.source);
+    if (failure == 'missing')
+        return fail({ code: 'socialspec-missing', text: `A ${what} requires a socialspec account (source:account service="socialspec")` });
+    if (failure)
+        return fail({ code: 'socialspec-mismatch', text: `The socialspec account ${quote(src.socialSpec)} must have the host name of the source feed (${new URL(sub.source).hostname})` });
+    const emoji = text ? matchReaction(space.reactions!, text) : undefined;
+    if (text && !emoji)
+        return fail({ code: 'reaction-not-allowed', text: `${quote(text)} is not a reaction of this feed: ${space.reactions!.join(' ')}` });
+    const target = parentGuidOf(sub.guid)!;
+    const source = new URL(sub.source).href;
+    const rejected = await withGroupLock(space.path, async () => {
+        const rejected = await checkCommentAllowed(space, target, true);
+        if (rejected) return rejected;
+        // A comment that waited for a moderator is a reaction now.
+        if (sub.queued) await removeFromQueue(space.path, i => i.id == sub.guid);
+        await setReaction(space.path, target, account!, emoji ? { emoji, guid: sub.guid, source, date: time.now().toISOString() } : undefined);
+        await setSource(space.path, source, sub.guid);
+    });
+    if (rejected) return fail(rejected);
+    setStatus(space.path, sub.guid, emoji ? { status: 'success', reaction: emoji } : { status: 'deleted' });
+    log.info('{0} of {1} to {2}: {3}', emoji ? 'Reaction' : 'Removed reaction', account, target, emoji ?? '-');
+}
+
+// The source of a reaction is gone: the reaction it set is removed, if it is still the account's.
+async function withdrawReaction(space: SpaceConfig, guid: string): Promise<void> {
+    await withGroupLock(space.path, async () => {
+        await removeReactionOf(space.path, guid);
+        await removeFromQueue(space.path, i => i.id == guid);
+    });
+    setStatus(space.path, guid, { status: 'deleted' });
+}
+
 // Validates the source item as a mention (sent to the mention endpoint) or as a post or comment.
 async function classify(space: SpaceConfig, sub: Submission, src: SourceItem, submittedAt: Date): Promise<{ item: StoredItem, failure?: Failure }> {
     if (!sub.mention) return buildItem(space, sub, src, submittedAt);
@@ -538,7 +586,8 @@ async function classify(space: SpaceConfig, sub: Submission, src: SourceItem, su
     return buildMention(space, sub, src, submittedAt, { external: meta?.external ?? '', url: meta?.externalUrl });
 }
 
-export async function processSubmission(sub: Submission): Promise<void> {
+export async function processSubmission(submission: Submission): Promise<void> {
+    let sub = submission;
     const space = sub.space;
     const rules = rulesFor(space, sub.guid);
     // Mentions can always be updated and deleted, like webmentions in general.
@@ -558,6 +607,8 @@ export async function processSubmission(sub: Submission): Promise<void> {
         return recordFailure(space, item, failure);
     };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
+    // A known source with a reply guid but no published comment set a reaction (RFC-16): only reactions have such guids.
+    const reactionSource = sub.update && !sub.mention && !!parentGuidOf(sub.guid) && !(await findComment(space.path, sub.guid));
 
     let res;
     try {
@@ -570,6 +621,8 @@ export async function processSubmission(sub: Submission): Promise<void> {
     const gone = res.status == 410 || res.status == 404 && !!sub.mention;
     if (gone && sub.queued)
         return withdrawQueued(space, sub.guid);
+    if (gone && reactionSource)
+        return withdrawReaction(space, sub.guid);
     if (gone && sub.update && mayDelete)
         return deleteItem(space, sub.guid, !!sub.mention);
     if (res.status < 200 || res.status >= 300)
@@ -590,8 +643,23 @@ export async function processSubmission(sub: Submission): Promise<void> {
     const src = found.item;
     if (!src) {
         if (sub.queued && 'complete' in found && found.complete) return withdrawQueued(space, sub.guid);
+        if (reactionSource && 'complete' in found && found.complete) return withdrawReaction(space, sub.guid);
         if (sub.update && mayDelete && 'complete' in found && found.complete) return deleteItem(space, sub.guid, !!sub.mention);
         return fail({ code: 'item-not-found', text: 'The item was not found in the source feed' });
+    }
+    // RFC-16: in a space with reactions, a new reply with one character of visible text is a reaction, and one without
+    // a removal. A published comment stays a comment.
+    if (space.reactions && !sub.mention && parentGuidOf(sub.guid) && (!sub.update || reactionSource)) {
+        const kind = classifySubmission(src);
+        const text = kind.type == 'reaction' ? kind.text : '';
+        if (kind.type != 'comment')
+            return processReaction(space, sub, src, text, f => fail(f, { ...placeholder, content_html: escapeHtml(text) }));
+    }
+    // A reaction edited into a comment: the comment is new.
+    if (reactionSource) {
+        await withGroupLock(space.path, () => removeReactionOf(space.path, sub.guid));
+        sub = { ...sub, update: false };
+        delete placeholder._rssmention.edit;
     }
     const { item, failure } = await classify(space, sub, src, submittedAt);
     if (sub.update && !sub.mention) {
@@ -606,6 +674,10 @@ export async function processSubmission(sub: Submission): Promise<void> {
         if (sub.queued && sub.mention && failure.code == 'mention-missing') return withdrawQueued(space, sub.guid);
         return fail(failure, item);
     }
+    // A new comment that can't be added needs no moderation. With reactions, these checks weren't made on acceptance (RFC-16).
+    const parent = parentGuidOf(sub.guid);
+    const rejected = !sub.update && !sub.mention && parent ? await checkCommentAllowed(space, parent) : undefined;
+    if (rejected) return fail(rejected, item);
 
     const isMention = item._rssmention.kind == 'mention';
     const { publish, rating } = await moderate(space, item, src);

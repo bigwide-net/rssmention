@@ -6,6 +6,8 @@ export type SubmissionStatus =
     | { status: 'waiting' }
     | { status: 'pending' }
     | { status: 'success', pubDate: string, pubUrl?: string, kind?: 'mention' }
+    // RFC-16: the reaction is counted, as the emoji of the policy
+    | { status: 'success', reaction: string }
     | { status: 'deleted' }
     | { status: 'failure', code: string, text: string };
 

@@ -275,9 +275,29 @@ const INLINE_ELEMENTS = new Set(['strong', 'em', 's', 'a', 'code', 'q']);
 
 // Length of the visible text, with whitespace runs collapsed to one space. Block elements and <br>
 // separate words; inline elements don't.
-function textLength(tokens: Token[]): number {
+function plainText(tokens: Token[]): string {
     const text = tokens.map(t => t.type == 'text' ? decodeEntities(t.raw) : INLINE_ELEMENTS.has(t.name) ? '' : ' ').join('');
-    return text.replace(/\s+/g, ' ').trim().length;
+    return text.replace(/\s+/g, ' ').trim();
+}
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** The grapheme clusters (user-perceived characters) of a string: an emoji such as ❤️ or 👨‍👩‍👧 is one. */
+export const graphemes = (s: string) => Array.from(segmenter.segment(s), g => g.segment);
+
+// Characters of visible text, in grapheme clusters, as RFC-16 counts them.
+const textLength = (tokens: Token[]) => graphemes(plainText(tokens)).length;
+
+/**
+ * The visible text of submitted content (RFC-5, what minLength counts): without markup and fallback HTML, whitespace
+ * collapsed. Undefined if the HTML is malformed.
+ */
+export function visibleText(input: ContentInput): string | undefined {
+    const md = input.markdown?.trim();
+    const source = md ?? input.html?.trim() ?? input.text?.trim();
+    if (!source) return '';
+    const tokens = tokenize(md !== undefined ? markdownToHtml(md) : input.html?.trim() ? source : textToHtml(source));
+    return Array.isArray(tokens) ? plainText(dropFallbacks(tokens)) : undefined;
 }
 
 function checkFormatting(tokens: Token[]): ContentFailure | undefined {

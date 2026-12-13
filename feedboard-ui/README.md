@@ -12,6 +12,9 @@ feedboard what [webpup](https://github.com/bigwide-net/webpup) is to a PUPS doma
   its RSS version) and **New post**;
 - a **post**: rendered like Downread's reader (images, audio and video, embeds), then its **comment tree**:
   nested, collapsible, with permalinks, mentions shown as links, and **Reply** under every post and comment;
+  the **reactions** to posts and comments ([RFC-16](https://github.com/bigwide-net/RFCs/blob/main/RFC-16-Reactions.md)):
+  where the board allows one or two reactions, each with its count; otherwise the total with the three most
+  frequent ones, which opens a popup with all of them by count. The forum shows reactions, but can't send them;
 - **pages**: further Markdown files registered in `host-meta.json`, as tabs;
 - optionally a **theme selector** with six themes to try.
 
@@ -93,7 +96,8 @@ it). The answer is kept in the browser's localStorage for 7 days.
 - The boards' feeds (feedboard's posts feeds): `_submissions` (where and how to post), `_archive`
   (`archive_url`, `archive_template`, `archive_size`), and per item `_source.comments` (`feedUrl`,
   `count`, `total`), `_source.markdown`, `_source.accounts.socialspec` (the author's handle, linked to
-  their domain) and `_commenting.allowComments`. Archives are loaded when a page needs them.
+  their domain), `_commenting.allowComments` and `_reactions` (RFC-16 counts; `_submissions.policies.reactions`
+  says which reactions the board allows). Archives are loaded when a page needs them.
 - The **comment feeds**: every post and comment has a feed of its direct replies (`_source.comments.feedUrl`).
   A post page loads its tree breadth first, six feeds at a time and at most 40 in all; replies beyond that
   get a "Show n replies" button, which loads up to 20 more. Comments without replies cost no request.
@@ -160,7 +164,8 @@ TypeScript in `src/`, bundled with esbuild:
   fallback (RFC-8) first.
 - `view.ts`: header, navigation, start page, pages, footer; `board.ts`: the thread list and archive
   pages; `post.ts`: the post page; `comments.ts`: loading and rendering the comment tree;
-  `reply.ts`: the Reply / New post panel (the recommended reader, the technical details).
+  `reply.ts`: the Reply / New post panel (the recommended reader, the technical details); `reactions.ts`:
+  the reactions under posts and comments, and their popup.
 - `follow.ts`: the follow dialog; `themes.ts`: the theme color and the theme selector; `keys.ts`: j/k.
 
 It uses three libraries of [bigwide-net/lib](https://github.com/bigwide-net/lib), checked out next to the

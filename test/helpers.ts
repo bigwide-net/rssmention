@@ -25,6 +25,7 @@ export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}, to
             posts: groupOverrides.submissionRules?.posts === false ? false
                 : { title: 'required', maxLength: 8000, allowHeadlines: true, ...groupOverrides.submissionRules?.posts },
             comments: { title: 'none', ...groupOverrides.submissionRules?.comments },
+            ...(groupOverrides.submissionRules?.reactions !== undefined ? { reactions: groupOverrides.submissionRules.reactions } : {}),
         },
     };
     const blog = {

@@ -1,6 +1,6 @@
 // Writes an example forum into example/, as feedboard serves it: /.well-known/host-meta.json with three
 // boards, the home page and a page, the avatar, and for each board its posts feed, RFC-13 archives and
-// the replies feeds of its posts and comments (with _source.comments, _submissions, _commenting).
+// the replies feeds of its posts and comments (with _source.comments, _submissions, _commenting, _reactions).
 // URLs use https://forum.example, which the dev server (scripts/serve.mjs) replaces with its origin.
 //
 //   node scripts/make-example.mjs
@@ -31,6 +31,15 @@ const rand = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
 const chars = (alphabet, n) => Array.from({ length: n }, () => alphabet[rand(alphabet.length)]).join('');
 const postGuid = () => chars('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz', 10);
 const commentGuid = parent => `${parent}-${chars('0123456789abcdefghijklmnopqrstuvwxyz', 5)}`;
+
+// RFC-16 counts for some items, with a generator of their own, so that the ids stay as they are.
+let reactionSeed = 7;
+const reactionRand = n => (reactionSeed = (reactionSeed * 1103515245 + 12345) % 2147483648) % n;
+function reactions(board) {
+    const emoji = [...new Intl.Segmenter().segment(board.reactions ?? '')].map(g => g.segment);
+    const counts = Object.fromEntries(emoji.filter(() => reactionRand(3)).map(e => [e, 1 + reactionRand(reactionRand(4) ? 4 : 15)]));
+    return emoji.length && reactionRand(3) && Object.keys(counts).length ? { _reactions: counts } : {};
+}
 
 const now = Date.now();
 const hoursAgo = h => new Date(now - h * 3600_000).toISOString().replace(/\.\d+Z$/, 'Z');
@@ -70,7 +79,7 @@ function author(key) {
 const BOARDS = [
     {
         id: 'general', name: 'General Discussion', topic: 'Anything about the neighbourhood that doesn’t fit elsewhere.',
-        posts: true, tos: `${BASE}/rules.md`,
+        posts: true, tos: `${BASE}/rules.md`, reactions: '👍❤️😂😮🎉',
         threads: [
             { by: 'tomas', h: 400, title: 'Welcome thread: introduce yourself', md: 'New here? Say hello and tell us which part of Riverbend you live in.', comments: [
                 ['maren', 'Hi all! Maren, from the north bank. I mostly care about the community garden.', []],
@@ -114,7 +123,7 @@ const BOARDS = [
     },
     {
         id: 'help', name: 'Help & Questions', topic: 'Questions about the forum, and about posting from your own feed.',
-        posts: true,
+        posts: true, reactions: '👍',
         threads: [
             { by: 'sam', h: 200, title: 'How do I post here without an account?', md: 'I keep reading that posts come from “your own feed”. What does that mean in practice?', comments: [
                 ['admin', 'You publish the post in a feed you control (a blog’s RSS, or a JSON Feed on your own domain), with `inReplyTo` set to the board’s address. Then you send a webmention to the board. Each board’s **New post** button shows both addresses.', [
@@ -130,7 +139,7 @@ const BOARDS = [
     },
     {
         id: 'announcements', name: 'Announcements', topic: 'News from the moderators.',
-        posts: false,
+        posts: false, reactions: '👍❤️',
         threads: [
             { by: 'admin', h: 600, title: 'The forum is open', md: 'Welcome to Riverbend Commons! Please read the [rules](/rules.md) before posting.', comments: [
                 ['maren', 'Great to have this. Thanks for setting it up.', []],
@@ -146,7 +155,8 @@ function submissions(board) {
         about: RSSMENTION_NS,
         url: `${BASE}/groups/${board.id}/comment`,
         ...(board.tos ? { tos: board.tos } : {}),
-        policies: { ...(board.posts ? { posts: { minLength: 1, maxLength: 20000, title: 'optional', allowEdit: true } } : {}), comments },
+        policies: { ...(board.posts ? { posts: { minLength: 1, maxLength: 20000, title: 'optional', allowEdit: true } } : {}), comments,
+            ...(board.reactions ? { reactions: board.reactions } : {}) },
         republish: 'full',
     };
 }
@@ -180,6 +190,7 @@ function writeReplies(board, postGuid, parentGuid, parentTitle, parentUrl, specs
                     feedUrl: parentGuid == postGuid ? `${BASE}/groups/${board.id}/posts.json` : parentFeedOf(board, postGuid, parentGuid), ...(parentTitle ? { feedTitle: parentTitle } : {}) },
                 comments: { feedUrl: `${BASE}/groups/${board.id}/comments/${postGuid}/${guid}/comments.json`, count },
             },
+            ...reactions(board),
         };
     });
     if (specs.length || parentGuid == postGuid)
@@ -222,6 +233,7 @@ for (const board of BOARDS) {
             },
             _archive: { index },
             _commenting: { about: RSSMENTION_NS, allowComments: !t.closed },
+            ...reactions(board),
         };
     });
     const archives = [];

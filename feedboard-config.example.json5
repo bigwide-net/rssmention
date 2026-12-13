@@ -55,6 +55,7 @@
                     commentLimit: 1000, // max comments per post, all levels (default 1000)
                     maxDepth: 5, // max nesting level
                 },
+                reactions: "👍❤️😂", // optional: RFC-16 emoji reactions to posts and comments, at most 20. Raises minLength of comments to 2
             },
         },
         twowaves: { // this is the group id in URLs
@@ -99,6 +100,7 @@
                     // defaults for feeds: requireSocialSpec: true, title: 'none', commentLimit: 1000 (per post, all levels), maxDepth: 5
                 },
                 mentions: true, // accept mentions at /comments/<feed>/mention: posts in other feeds that mention a post. Republished as a link only
+                reactions: "👍❤️", // optional, as for groups; also works with comments: false
             },
         },
         tim: { // the feed id in URLs: /comments/tim/

@@ -1,6 +1,7 @@
 // Renders group and comment feeds as JSON Feed and RSS 2.0. Every feed carries the full submission
 // configuration (rm:submissions / _submissions), so clients can post without other knowledge.
 // Mentions are marked with _mention / rm:mention, which says how they are republished (always "link").
+// Posts and comments carry the counts of their RFC-16 reactions (_reactions / rm:reaction).
 import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } from './config';
 import { escapeHtml } from './content';
 import { SOURCE_ABOUT, StoredItem } from './storage';
@@ -35,6 +36,7 @@ export interface ItemView {
     comments?: { feedUrl: (format: FeedFormat) => string, count: number, total?: number };
     allowComments?: boolean; // posts only
     mention?: boolean; // the item is a mention, republished as a link
+    reactions?: Record<string, number>; // RFC-16 counts, in the order to show
 }
 
 // The archives of a feed file (RFC-13 in JSON Feed, RFC 5005 in RSS): the newest archive, the URL
@@ -65,6 +67,8 @@ export interface FeedView {
     postsHidden?: boolean;
     archives?: ArchivesView; // a feed file with archives
     archive?: ArchiveView; // an archive
+    // RFC-16: the counts of the item whose replies the feed holds, if the server doesn't write its feed (feedComments)
+    reactions?: Record<string, number>;
     items: ItemView[];
 }
 
@@ -92,6 +96,7 @@ export function submissionsJson(config: Config, space: SpaceConfig, posts = true
         policies: {
             ...(space.acceptPosts && posts ? { posts: policies(space.posts) } : {}),
             ...(space.acceptComments ? { comments: policies(space.comments) } : {}),
+            ...(space.reactions ? { reactions: space.reactions.join('') } : {}),
             ...(space.acceptMentions ? { mentions: { url: mentionUrl(config, space), republish: MENTION_REPUBLISH } } : {}),
         },
         // feedboard always republishes in full; RFC-4 also defines 'summary' and 'no'.
@@ -133,6 +138,7 @@ function jsonItem(view: ItemView) {
         ...(index !== undefined ? { _archive: { index } } : {}),
         ...(Object.keys(flags).length ? { _commenting: { about: RSSMENTION_NS, ...flags } } : {}),
         ...(view.mention ? { _mention: { about: RSSMENTION_NS, republish: MENTION_REPUBLISH } } : {}),
+        ...(view.reactions ? { _reactions: view.reactions } : {}),
     };
 }
 
@@ -165,6 +171,7 @@ export function renderJson(config: Config, feed: FeedView): string {
         ...(feed.archive ? {} : { _submissions: submissionsJson(config, feed.space, !feed.postsHidden) }),
         ...(feed.space.socialSpec ? { _source: { about: SOURCE_ABOUT, accounts: { socialspec: '@' + feed.space.socialSpec } } } : {}),
         ...(archive ? { _archive: archive } : {}),
+        ...(feed.reactions ? { _reactions: feed.reactions } : {}),
         items: feed.items.map(jsonItem),
     }, null, 1);
 }
@@ -197,9 +204,14 @@ function rssItem(view: ItemView): string {
         view.comments ? el('source:comments', undefined, { count: view.comments.count, feedUrl: view.comments.feedUrl('xml') }) : '',
         flags.length ? `<rm:commenting>${flags.map(([k, v]) => el('rm:' + k, String(v))).join('')}</rm:commenting>` : '',
         view.mention ? el('rm:mention', undefined, { republish: MENTION_REPUBLISH }) : '',
+        ...rssReactions(view.reactions),
     ];
     return `<item>\n${lines.filter(Boolean).map(l => '  ' + l).join('\n')}\n</item>`;
 }
+
+// RFC-16 counts: one rm:reaction per emoji.
+const rssReactions = (counts: Record<string, number> | undefined) =>
+    Object.entries(counts ?? {}).map(([emoji, count]) => el('rm:reaction', undefined, { emoji, count }));
 
 function rssSubmissions(config: Config, space: SpaceConfig, posts = true): string {
     const policy = (type: string, rules: Record<string, string | number | boolean>) => el('rm:policies', undefined, { type, ...rules });
@@ -208,6 +220,7 @@ function rssSubmissions(config: Config, space: SpaceConfig, posts = true): strin
         tosUrl(config, space) ? '  ' + el('rm:tos', tosUrl(config, space)!) : '',
         space.acceptPosts && posts ? '  ' + policy('posts', policies(space.posts)) : '',
         space.acceptComments ? '  ' + policy('comments', policies(space.comments)) : '',
+        space.reactions ? '  ' + el('rm:policies', space.reactions.join(''), { type: 'reactions' }) : '',
         space.acceptMentions ? '  ' + policy('mentions', { url: mentionUrl(config, space), republish: MENTION_REPUBLISH }) : '',
         '  ' + el('rm:republish', 'full'),
         '</rm:submissions>'].filter(Boolean).join('\n');
@@ -236,6 +249,7 @@ export function renderRss(config: Config, feed: FeedView): string {
         feed.archive ? '<fh:archive/>' : '',
         feed.space.socialSpec ? el('source:account', '@' + feed.space.socialSpec, { service: 'socialspec' }) : '',
         feed.archive ? '' : rssSubmissions(config, feed.space, !feed.postsHidden),
+        ...rssReactions(feed.reactions),
         ...feed.items.map(rssItem),
     ].filter(Boolean).join('\n');
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +

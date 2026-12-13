@@ -1,5 +1,5 @@
 // The webmention endpoints, with source and target (form-encoded or JSON):
-//   POST /groups/:group/comment, /comments/:feed/comment   RFC-4 submissions: new posts and comments
+//   POST /groups/:group/comment, /comments/:feed/comment   RFC-4 submissions: new posts and comments, RFC-16 reactions
 //   POST /comments/:feed/mention                           mentions of a post of the feed, republished as a link
 // Synchronous checks reject bad requests with 400; accepted submissions get 201 with a status page in
 // Location and are processed asynchronously, one at a time.
@@ -14,8 +14,8 @@ import { IncomingHttpRequest } from '../lib/server-common';
 import { checkGuid, checkUrlParam } from '../lib/params';
 import { getStatus, setStatus } from '../lib/status';
 import {
-    findComment, findInQueue, findMention, findPending, findPublishedPost, findQueuedSource, findSource, postExists, readComments, readMentions, readPostMeta,
-    isReview, readQueue, withGroupLock, writePostMeta,
+    findComment, findInQueue, findMention, findPending, findPublishedPost, findQueuedSource, findSource, isReview, isSourceGuid, postExists, readComments,
+    readMentions, readPostMeta, readQueue, withGroupLock, writePostMeta,
 } from '../lib/storage';
 import { normalizeFeedRef, parseTarget, sourceKey, statusUrl, Target } from '../lib/urls';
 
@@ -86,14 +86,16 @@ async function newGuid(space: SpaceConfig, target: Target): Promise<string> {
                     (await readMentions(space.path, target.guid)).some(i => i.id == guid)
                     || (await readMentions(space.path, target.guid, 'failed')).some(i => i.id == guid)))
                 || (await readQueue(space.path)).some(i => i.id == guid)
-                || getStatus(space.path, guid);
+                || getStatus(space.path, guid)
+                // the guid of a reaction (RFC-16), which has no item
+                || space.reactions && await isSourceGuid(space.path, guid);
             if (!taken) return guid;
         }
     }
     throw new Error('Could not create a unique guid');
 }
 
-// Checks that the target exists and accepts a new post, comment or mention from `source`. For posts of a
+// Checks that the target exists and accepts a new post, comment, reaction or mention from `source`. For posts of a
 // feedComments space, the feed is fetched to check that the post exists and allows comments; its
 // metadata is created on the first reply and its link kept up to date.
 async function checkTarget(space: SpaceConfig, target: Target, mention: boolean, source: string): Promise<void> {
@@ -127,7 +129,8 @@ async function checkTarget(space: SpaceConfig, target: Target, mention: boolean,
                 await writePostMeta(space.path, { ...rest, ...(externalUrl ? { externalUrl } : {}) });
             });
     }
-    const failure = mention ? await checkMentionAllowed(space, target.guid) : await checkCommentAllowed(space, target.guid);
+    // With reactions (RFC-16), only what applies to them too: whether the submission is a comment shows after fetching it.
+    const failure = mention ? await checkMentionAllowed(space, target.guid) : await checkCommentAllowed(space, target.guid, !!space.reactions);
     if (failure) throw new InvalidRequestError(failure.text);
 }
 
@@ -185,7 +188,7 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
     } else {
         await checkTarget(space, parsedTarget, mention, source);
         guid = await newGuid(space, parsedTarget);
-        if (parsedTarget.kind != 'group' && depthOf(guid) > space.comments.maxDepth)
+        if (parsedTarget.kind != 'group' && depthOf(guid) > space.comments.maxDepth && !space.reactions)
             throw new InvalidRequestError('Maximum comment depth reached');
     }
 

@@ -9,6 +9,7 @@
 //   comments/<post-guid>/comments-published-<parent-guid>.json   direct replies to a post or comment
 //   comments/<post-guid>/comments-failed-<parent-guid>.json      failed replies (latest 50)
 //   comments/<post-guid>/mentions-{published,failed}.json         mentions of a post (feeds only; failed: latest 50)
+//   comments/<post-guid>/reactions.json             RFC-16 reactions to the post and its comments, by account
 //   sources.json                                    source URL -> guid, to recognize re-sent webmentions
 //   queue.json                                      the moderation queue, newest first: posts, comments and
 //                                                   mentions that wait for a moderator, and (with
@@ -94,7 +95,21 @@ export interface PostMeta {
     total: number;
     // number of published mentions
     mentions?: number;
+    // RFC-16: guid (post or comment) -> emoji -> number of reactions; only items with reactions
+    reactions?: Record<string, Record<string, number>>;
 }
+
+// An account's reaction to a post or comment: the emoji as the policy spelled it, and the submission that set it.
+export interface StoredReaction {
+    emoji: string;
+    // the guid that the submission got, and its source
+    guid: string;
+    source: string;
+    date: string;
+}
+
+// reactions.json: guid of the post or comment -> socialspec account (e.g. "@bob.example") -> its reaction
+export type ReactionsFile = Record<string, Record<string, StoredReaction>>;
 
 export function spaceDir(space: string): string {
     return path.join(getConfig().varDir, space);
@@ -347,6 +362,7 @@ export async function deleteCommentTree(space: string, guid: string): Promise<nu
     }
     for (const key of Object.keys(meta.counts))
         if (isSelfOrDescendant(key, guid)) delete meta.counts[key];
+    await deleteReactions(space, meta, guid);
     meta.counts[parent] = Math.max(0, (meta.counts[parent] ?? 1) - 1);
     meta.total = Math.max(0, meta.total - removed);
     await writePostMeta(space, meta);
@@ -412,6 +428,77 @@ export async function deleteMention(space: string, guid: string): Promise<boolea
     return true;
 }
 
+// ---- reactions (RFC-16), by post ----
+
+function reactionsPath(space: string, postGuid: string): string {
+    return path.join(postDir(space, postGuid), 'reactions.json');
+}
+
+export async function readReactions(space: string, postGuid: string): Promise<ReactionsFile> {
+    return await readJson<ReactionsFile>(reactionsPath(space, postGuid)) ?? {};
+}
+
+function countReactions(byAccount: Record<string, StoredReaction> | undefined): Record<string, number> | undefined {
+    const counts: Record<string, number> = {};
+    for (const { emoji } of Object.values(byAccount ?? {}))
+        counts[emoji] = (counts[emoji] ?? 0) + 1;
+    return Object.keys(counts).length ? counts : undefined;
+}
+
+// Writes the reactions of a post, and their counts for `targets` into its metadata.
+async function writeReactions(space: string, postGuid: string, all: ReactionsFile, targets: string[]): Promise<void> {
+    await writeJson(reactionsPath(space, postGuid), all);
+    const meta = await readPostMeta(space, postGuid);
+    if (!meta) return;
+    const counts = { ...meta.reactions };
+    for (const target of targets) {
+        const c = countReactions(all[target]);
+        if (c) counts[target] = c;
+        else delete counts[target];
+    }
+    const { reactions: _old, ...rest } = meta;
+    await writePostMeta(space, { ...rest, ...(Object.keys(counts).length ? { reactions: counts } : {}) });
+}
+
+/**
+ * Sets the reaction of `account` to the post or comment `target`, replacing its previous one, or removes it (`reaction`
+ * undefined). Updates the counts in the post's metadata. Must be called inside withGroupLock.
+ */
+export async function setReaction(space: string, target: string, account: string, reaction?: StoredReaction): Promise<void> {
+    const postGuid = postGuidOf(target);
+    const all = await readReactions(space, postGuid);
+    const byAccount = { ...all[target] };
+    if (!reaction && !byAccount[account]) return;
+    if (reaction) byAccount[account] = reaction;
+    else delete byAccount[account];
+    if (Object.keys(byAccount).length) all[target] = byAccount;
+    else delete all[target];
+    await writeReactions(space, postGuid, all, [target]);
+}
+
+/** Removes the reaction that the submission `guid` set, if it is still an account's reaction. Returns true if it was. */
+export async function removeReactionOf(space: string, guid: string): Promise<boolean> {
+    const target = parentGuidOf(guid);
+    if (!target) return false;
+    const all = await readReactions(space, postGuidOf(guid));
+    const entry = Object.entries(all[target] ?? {}).find(([, r]) => r.guid == guid);
+    if (entry) await setReaction(space, target, entry[0]);
+    return !!entry;
+}
+
+// Removes the reactions to the comment `guid` and its replies from the post's reactions and from `meta`, which the caller writes.
+async function deleteReactions(space: string, meta: PostMeta, guid: string): Promise<void> {
+    const all = await readReactions(space, meta.guid);
+    const targets = Object.keys(all).filter(t => isSelfOrDescendant(t, guid));
+    if (targets.length) {
+        targets.forEach(t => delete all[t]);
+        await writeJson(reactionsPath(space, meta.guid), all);
+    }
+    for (const key of Object.keys(meta.reactions ?? {}))
+        if (isSelfOrDescendant(key, guid)) delete meta.reactions![key];
+    if (meta.reactions && !Object.keys(meta.reactions).length) delete meta.reactions;
+}
+
 // ---- source index ----
 
 function sourcesPath(space: string): string {
@@ -426,6 +513,11 @@ export async function setSource(space: string, key: string, guid: string): Promi
     const sources = (await readJson<Record<string, string>>(sourcesPath(space))) ?? {};
     sources[key] = guid;
     await writeJson(sourcesPath(space), sources);
+}
+
+// Whether a submission got the guid, e.g. a reaction (RFC-16), which leaves no item of its own: such guids are not reused.
+export async function isSourceGuid(space: string, guid: string): Promise<boolean> {
+    return Object.values((await readJson<Record<string, string>>(sourcesPath(space))) ?? {}).includes(guid);
 }
 
 // Removes the index entries of an item and its descendants.

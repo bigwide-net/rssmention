@@ -2,12 +2,13 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import JSON5 from 'json5';
 import { domainToASCII } from 'url';
+import { MAX_REACTIONS, parseReactions } from './reactions';
 
 export type TitleRule = 'allowed' | 'required' | 'none';
 
 // Rules that can be set in submissionRules.general and overridden in .posts / .comments.
 export interface SubmissionRules {
-    // Min. characters of visible text, after whitespace is collapsed.
+    // Min. characters (grapheme clusters) of visible text, after whitespace is collapsed.
     minLength: number;
     maxLength: number;
     urlAutoLinking: boolean;
@@ -90,6 +91,9 @@ export interface SpaceConfig {
     acceptMentions: boolean;
     posts: SubmissionRules;
     comments: CommentRules;
+    // RFC-16: the emoji that readers may react with to posts and comments (submissionRules.reactions), in order.
+    // Without, the space takes no reactions.
+    reactions?: string[];
     // feeds only: the URLs of the feed whose posts accept comments, e.g. its RSS and JSON versions.
     // Targets are <feed URL>#<guid>.
     feeds?: string[];
@@ -268,6 +272,18 @@ function checkId(where: string, id: string, what: string) {
         throw new ConfigError(`${where}: ${what} ids must consist of lower-case letters, digits, '-' and '_'`);
 }
 
+// submissionRules.reactions: a string of emoji; empty or false for none (e.g. to override a template). The comments of a
+// space with reactions need at least 2 characters (RFC-16).
+function parseReactionRules(where: string, raw: any, comments: CommentRules): { reactions?: string[] } {
+    if (raw === undefined || raw === false) return {};
+    if (typeof raw != 'string') throw new ConfigError(`${where} must be a string of emoji, e.g. "👍❤️😂"`);
+    const reactions = parseReactions(raw);
+    if (!reactions.length) return {};
+    if (reactions.length > MAX_REACTIONS) throw new ConfigError(`${where} must contain at most ${MAX_REACTIONS} emoji`);
+    comments.minLength = Math.max(comments.minLength, 2);
+    return { reactions };
+}
+
 function checkMinMax(where: string, type: string, r: SubmissionRules) {
     if (r.minLength > r.maxLength)
         throw new ConfigError(`${where}: minLength of ${type} must not exceed maxLength`);
@@ -373,7 +389,7 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'icon'], baseDir);
     const icon = parseImage(`${where}.icon`, raw.icon, baseDir);
     for (const key of Object.keys(rules))
-        if (!['general', 'posts', 'comments'].includes(key))
+        if (!['general', 'posts', 'comments', 'reactions'].includes(key))
             throw new ConfigError(`${where}.submissionRules: unknown key ${key}`);
     const general = checkRules(`${where}.submissionRules.general`, rules.general);
     const postsDisabled = rules.posts === false;
@@ -390,6 +406,7 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     if (postRules.restricted) postRules.requireSocialSpec = true;
     else delete postRules.restricted;
     const commentRules = { ...GENERAL_DEFAULTS, ...COMMENT_DEFAULTS, ...general, ...comments } as CommentRules;
+    const reactions = parseReactionRules(`${where}.submissionRules.reactions`, rules.reactions, commentRules);
     checkMinMax(where, 'posts', postRules);
     checkMinMax(where, 'comments', commentRules);
     return {
@@ -403,6 +420,7 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
         acceptMentions: false,
         posts: postRules,
         comments: commentRules,
+        ...reactions,
         ...(icon ? { icon } : {}),
     };
 }
@@ -414,7 +432,7 @@ function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
     const websubToken = requireString(`${where}.websubToken`, raw.websubToken, true);
     if (websubToken !== undefined && websubToken.length < 12) throw new ConfigError(`${where}.websubToken must have at least 12 characters`);
     for (const key of Object.keys(rules))
-        if (!['general', 'comments', 'mentions'].includes(key))
+        if (!['general', 'comments', 'mentions', 'reactions'].includes(key))
             throw new ConfigError(`${where}.submissionRules: unknown key ${key}`);
     const general = checkRules(`${where}.submissionRules.general`, rules.general);
     const commentsDisabled = rules.comments === false;
@@ -428,6 +446,7 @@ function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
     if (rules.mentions !== undefined && typeof rules.mentions != 'boolean')
         throw new ConfigError(`${where}.submissionRules.mentions must be a boolean`);
     const commentRules = { ...GENERAL_DEFAULTS, ...FEED_COMMENT_DEFAULTS, ...general, ...comments } as CommentRules;
+    const reactions = parseReactionRules(`${where}.submissionRules.reactions`, rules.reactions, commentRules);
     checkMinMax(where, 'comments', commentRules);
     return {
         type: 'feed',
@@ -441,6 +460,7 @@ function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
         // Unused: feeds accept no posts.
         posts: { ...GENERAL_DEFAULTS, ...general },
         comments: commentRules,
+        ...reactions,
         feeds: parseFeedUrls(`${where}.feeds`, raw.feeds),
         ...(websubToken ? { websubToken } : {}),
     };
@@ -666,10 +686,10 @@ export function loadConfig(file = process.env.FEEDBOARD_CONFIG || './feedboard.j
     return parseConfig(readFileSync(file, 'utf8'), process.env, path.dirname(file));
 }
 
-/** Whether the domain `host` may moderate `space`, as one of its moderators or a global one. */
 /** All groups and feeds whose comments the config has. */
 export const allSpaces = (config: Config) => [...Object.values(config.groups), ...Object.values(config.feedComments)];
 
+/** Whether the domain `host` may moderate `space`, as one of its moderators or a global one. */
 export function isModerator(space: SpaceConfig, host: string): boolean {
     return space.moderators.includes(host) || getConfig().moderators.includes(host);
 }

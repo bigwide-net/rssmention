@@ -118,6 +118,40 @@ feedboard republishes comments in full (`republish: "full"`) and mentions as a l
 in the mentions policy). RFC-4 also defines `summary` (an abstract with a link) and `no` (submissions go
 to the owner only), but feedboard doesn't implement them.
 
+### Reactions
+
+Groups and feeds can take emoji reactions to posts and comments
+([RFC-16](https://github.com/bigwide-net/RFCs/blob/main/RFC-16-Reactions.md)): `submissionRules:
+{ reactions: "👍❤️😂" }` lists the allowed emoji, at most 20, in the order readers offer them. Each grapheme
+cluster is one reaction, so ❤️ and 👨‍👩‍👧 count as one; whitespace and repeats are ignored. `reactions: false` or
+`""` turns them off again, e.g. for one entry of a template. The feeds announce the policy as
+`_submissions.policies.reactions` (RSS: `<rm:policies type="reactions">👍❤️😂</rm:policies>`).
+
+- **Sending.** A reaction is a comment whose visible text is one allowed emoji, sent to the comment
+  endpoint like any comment. A reply without visible text (no content, or only an image) removes the
+  account's reaction. With reactions, comments need at least 2 characters: `minLength` of comments is
+  raised to 2 if it is lower. A reply with one other character fails with `reaction-not-allowed`.
+- **Accounts.** A reaction always needs the socialspec account on the author feed's host, even if comments
+  don't. The account is the author: it has one reaction per post or comment, and a new one replaces the old,
+  whatever feed of the host it comes from. ❤ and ❤️ are the same reaction, and so are 👍 and 👍🏽: the
+  reaction counts under the spelling of the policy.
+- **Not like comments.** Reactions are never moderated, republished or counted as comments, and send no
+  RFC-11 mentions. `commentLimit` and `maxDepth` don't apply, so with reactions they are checked only after
+  fetching the source: a comment that breaks them fails on the status page, not with `400`. Changing and
+  removing reactions doesn't depend on `allowEdit` and `allowDelete`. Posts with `allowComments: false` take no
+  reactions, and keep their counts. A feed with `comments: false` can still take reactions.
+- **Deletes.** Re-sending the webmention of the item that set the account's reaction, after it is gone (`410`,
+  or removed from its feed), removes the reaction; for older items of the account, it changes nothing. If the
+  item is edited into a longer text, it becomes a comment, and its reaction is removed. A published comment
+  stays a comment, even if edited to one emoji. Deleting a post or comment deletes its reactions.
+- **Status.** A counted reaction has the status `success` with `reaction` (the emoji, spelled as in the
+  policy) and no `pubUrl`; a removal has `deleted`.
+- **Counts.** Every post and comment with reactions has `_reactions`, e.g. `{"👍": 3, "❤️": 1}`, in the order
+  of the policy, then emoji the policy no longer lists (RSS: `<rm:reaction emoji="👍" count="3"/>`). Posts of
+  `feedComments` live in another feed, so their counts are on their comment feed
+  (`/comments/<feed>/post/<guid>.json`), as `_reactions` of the feed (RSS: in the channel). Feeds never say
+  who reacted.
+
 ## Forums
 
 With `forums` in the config, feedboard presents groups as the boards of forums, each on a host of its own:
@@ -393,7 +427,7 @@ Both:
 | Method & path | |
 |---|---|
 | `GET /submissions.(json\|xml)` | the `submissions` element, for feeds to include |
-| `GET /status/<guid>` | submission status: `waiting`, `pending` (in the moderation queue), `success`, `deleted` or `failure` (in memory, kept ≥ 1 hour; `pending` as long as the submission waits). `success` has `kind: "mention"` for mentions |
+| `GET /status/<guid>` | submission status: `waiting`, `pending` (in the moderation queue), `success`, `deleted` or `failure` (in memory, kept ≥ 1 hour; `pending` as long as the submission waits). `success` has `kind: "mention"` for mentions, and `reaction` (without `pubDate` and `pubUrl`) for [reactions](#reactions) |
 | `GET /queue.json` | the moderation queue, for moderators with an RFC-10 identity token, see [Moderation](#moderation) |
 | `POST /queue/(approve\|reject\|dismiss)/<guid>` | the RFC-9 actions of the queue (body `{id, action, values: {reason}}`), with an RFC-10 action token. `approve` and `reject` for waiting submissions, `dismiss` (Accept) and `reject` for entries for review. Answer `{actions}`; `404` if the entry is gone |
 
@@ -591,7 +625,7 @@ so this also works when `allowLinks` is off.
 
 Length: `maxLength` counts the characters of the submitted Markdown, or of the HTML if there is no
 Markdown, without fallback HTML (`without-extension-actions`, `without-extension-source-inreplyto`). `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
-so markup doesn't count. A post that is only an image fails `minLength` unless it is set to 0.
+so markup doesn't count. It counts grapheme clusters, so an emoji such as ❤️ is one character. A post that is only an image fails `minLength` unless it is set to 0.
 
 Characters: every string from the network is sanitized before use. Text (titles, author names,
 content) keeps printable Unicode, normalized to NFC, but loses control characters (except tab and
@@ -728,6 +762,8 @@ only if its author asked for `notifyReplies: false`:
 | `_source.comments.total` | post | number of comments on all levels (limit: `comments.commentLimit`) |
 | `_commenting.allowComments` | post | `false` if an admin closed the post for comments |
 | `_commenting.notifyReplies` | item | `false` if the author doesn't want reply mentions; missing otherwise |
+| `_submissions.policies.reactions` | feed | the allowed [reactions](#reactions), e.g. `"👍❤️😂"` (RFC-16) |
+| `_reactions` | post, comment, comment feed of a `feedComments` post | the counts of the [reactions](#reactions), e.g. `{"👍": 3}`; RSS: `<rm:reaction emoji="👍" count="3"/>` |
 | `_mention.republish` | mention | marks a mention, which is republished as a link only (`"link"`); RSS: `<rm:mention republish="link"/>`. Not part of RFC-4 yet |
 | `next_url` | feed, archive | the newest archive (feed file), the next older archive (archive) |
 | `_archive` | feed, archive, post | RFC-13, see [Archives](#archives) |
@@ -820,6 +856,8 @@ $FEEDBOARD_VAR/groups/<group>/  or  $FEEDBOARD_VAR/comments/<feed>/
   comments/<post>/comments-published-<parent>.json                    direct replies to <parent>
   comments/<post>/comments-failed-<parent>.json                       latest 50 failed replies
   comments/<post>/mentions-published.json, mentions-failed.json       feeds: mentions of <post>
+  comments/<post>/reactions.json                                      RFC-16 reactions to <post> and its comments, by account;
+                                                                      the counts are in post.json
   sources.json                                                        source URL → guid (edits/deletes)
 $FEEDBOARD_VAR/websub.json                                           WebSub subscriptions
 ```

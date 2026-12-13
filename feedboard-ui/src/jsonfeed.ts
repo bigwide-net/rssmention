@@ -1,6 +1,6 @@
 // JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/) with the extensions feedboard writes:
 // _source (RFC-1: markdown, accounts, inReplyTo, comments), _commenting and _submissions (RFC-4),
-// _mention (rssmention), _archive (RFC-13). Items become the Post objects that postviewer
+// _mention (rssmention), _archive (RFC-13), _reactions (RFC-16). Items become the Post objects that postviewer
 // (bigwide-net/lib) renders.
 import { renderMarkdown } from '@lib/postviewer/src/markdown';
 import type { ExternalScript, Post, PostInReplyTo } from '@lib/postviewer/src/types';
@@ -53,6 +53,8 @@ export interface JsonFeedItem {
     _commenting?: {allowComments?: boolean, notifyReplies?: boolean};
     _mention?: {republish?: string};
     _archive?: {index?: number};
+    /** RFC-16: emoji -> number of reactions, in the order to show. */
+    _reactions?: Record<string, unknown>;
 }
 
 /** RFC-4 submission policies of one kind (posts or comments), as far as the UI uses them. */
@@ -68,7 +70,8 @@ export interface Policies {
 export interface Submissions {
     url?: string;
     tos?: string;
-    policies?: {posts?: Policies, comments?: Policies, mentions?: {url?: string}};
+    /** reactions: RFC-16, the allowed emoji as one string. */
+    policies?: {posts?: Policies, comments?: Policies, mentions?: {url?: string}, reactions?: unknown};
 }
 
 export interface JsonFeed {

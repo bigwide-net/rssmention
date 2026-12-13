@@ -9,6 +9,7 @@ import { renderMarkdown } from '@lib/postviewer/src/markdown';
 import { renderSimpleHtml } from '@lib/postviewer/src/simple-html';
 import { loadFeed } from './data';
 import { allowsComments, isMention, itemAuthor, itemComments, itemDate, itemId, replyTotal, str, withoutReplyFallback, type JsonFeedItem, type Submissions } from './jsonfeed';
+import { reactionsBar } from './reactions';
 import { itemAddress, replyPanel, replyToggle } from './reply';
 
 /** Feeds loaded for a page's tree before the rest waits for "Show n replies". */
@@ -191,6 +192,9 @@ export function commentItem(n: CommentNode, ctx: ThreadContext): HTMLElement {
     box.appendChild(commentBody(n.item, str(n.item.url) ?? n.feedUrl));
 
     const actions = addHtml(box, 'footer', {class: 'fb-comment-actions'});
+    const reactions = reactionsBar(n.item, ctx.submissions);
+    if (reactions)
+        actions.appendChild(reactions);
     if (canReply(n, ctx))
         actions.appendChild(replyToggle('Reply', () => replyPanel(itemAddress(n.feedUrl, n.id), ctx.submissions, 'reply', ctx.host), () => actions));
     addHtml(actions, 'a', {class: 'fb-action', href: ctx.permalink(n.id)}, 'Link');

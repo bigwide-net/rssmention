@@ -9,6 +9,7 @@ import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, chec
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, StoredItem } from '../lib/storage';
 import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, parentRef, postsFeedUrl } from '../lib/urls';
+import { orderedCounts } from '../lib/reactions';
 import { hubLinks, hubUrl } from '../lib/websub';
 import { getSpace } from './mention';
 
@@ -32,6 +33,9 @@ function getGroup(event: IncomingHttpRequest): SpaceConfig {
     return space;
 }
 
+// The RFC-16 counts of a post or comment, in the order of the space's reactions.
+const reactionCounts = (space: SpaceConfig, meta: PostMeta | undefined, guid: string) => orderedCounts(space.reactions, meta?.reactions?.[guid]);
+
 async function postViews(group: SpaceConfig, items: StoredItem[]): Promise<ItemView[]> {
     const config = getConfig();
     const views: ItemView[] = [];
@@ -41,6 +45,7 @@ async function postViews(group: SpaceConfig, items: StoredItem[]): Promise<ItemV
             item,
             comments: { feedUrl: f => commentsFeedUrl(config, group, item.id, f), count: meta?.counts[item.id] ?? 0, total: meta?.total ?? 0 },
             allowComments: meta?.allowComments ?? false,
+            reactions: reactionCounts(group, meta, item.id),
         });
     }
     return views;
@@ -141,6 +146,7 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
             item,
             inReplyTo,
             comments: { feedUrl: (f: FeedFormat) => commentsFeedUrl(config, space, item.id, f), count: meta!.counts[item.id] ?? 0 },
+            reactions: reactionCounts(space, meta, item.id),
         })),
         ...mentions.map(item => ({ item, inReplyTo, mention: true })),
     ].sort((a, b) => a.item.date_published.localeCompare(b.item.date_published));
@@ -150,6 +156,8 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
         title: `${space.name}: ${show == 'mentions' ? 'mentions of' : 'replies to'} ${what}`,
         description: space.topic,
         url: f => commentsFeedUrl(config, space, parentGuid, f, external) + query,
+        // RFC-16: the counts of a post in a feed that the server doesn't write are on its comment feed
+        ...(parentGuid == postGuid && space.type == 'feed' ? { reactions: reactionCounts(space, meta, postGuid) } : {}),
         items,
     });
 }

@@ -9,6 +9,7 @@ import { boardRoute, headline, postRoute } from './board';
 import { commentTree, countComments, loadTree, type ThreadContext } from './comments';
 import { loadArchive, type Board, type Config, type Site } from './data';
 import { allowsComments, attachmentDetails, embedScripts, fileName, itemAttachments, itemComments, itemId, itemTags, replyTotal, toPost, type JsonFeedItem } from './jsonfeed';
+import { reactionsBar } from './reactions';
 import { itemAddress, replyPanel, replyToggle } from './reply';
 import { href } from './router';
 
@@ -124,6 +125,9 @@ function postCard(item: JsonFeedItem, board: Board, archive: number | undefined,
 
     const actions = newHtml('div', {class: 'fb-post-actions'});
     const submissions = board.json?._submissions;
+    const reactions = reactionsBar(item, submissions);
+    if (reactions)
+        actions.appendChild(reactions);
     if (submissions?.policies?.comments && allowsComments(item))
         actions.appendChild(replyToggle('Reply', () => replyPanel(itemAddress(board.url, id), submissions, 'reply', ctx.site.host), () => actions));
     addHtml(actions, 'a', {class: 'fb-action', href: href(postRoute(board, id, archive))}, 'Link');
