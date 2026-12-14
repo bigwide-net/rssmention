@@ -16,6 +16,7 @@ import {
     addFailedComment, addFailedMention, addPublishedComment, addPublishedMention, appendToLog, deleteCommentTree, deleteMention, deletePost,
     findComment, findPending, findPublishedPost, isReview, putInQueue, putReviewInQueue, readPostMeta, removeFromQueue, removeReactionOf, SentMention, setReaction, setSource,
     SOURCE_ABOUT, StoredItem, updateComment, updateMention, updatePublishedPost, withGroupLock, writePostMeta,
+    SHARE_LIMIT,
 } from './storage';
 import { encodeGuid, itemUrl, normalizeFeedRef } from './urls';
 
@@ -23,8 +24,6 @@ import { encodeGuid, itemUrl, normalizeFeedRef } from './urls';
 export const PUBDATE_TOLERANCE_MS = 30 * 60 * 1000;
 // Pages of a paged feed (next_url, atom:link rel="next") that are searched for an item, including the first.
 export const MAX_FEED_PAGES = 10;
-// Mentions are not limited by the configuration; this only keeps the mentions file of a post bounded.
-export const MAX_MENTIONS_PER_POST = 1000;
 // Characters of a mention's text that are given to the moderation.
 const MENTION_MODERATION_TEXT = 2000;
 
@@ -325,8 +324,8 @@ export async function checkMentionAllowed(space: SpaceConfig, postGuid: string):
     const meta = await readPostMeta(space.path, postGuid);
     if (!meta) return { code: 'target-gone', text: 'The post does not exist (anymore)' };
     if (!meta.allowComments) return { code: 'comments-disabled', text: 'Comments and mentions are disabled for this post' };
-    if ((meta.mentions ?? 0) >= MAX_MENTIONS_PER_POST)
-        return { code: 'mention-limit', text: `The post has reached its limit of ${MAX_MENTIONS_PER_POST} mentions` };
+    if (meta.sharesCapped || (meta.mentions ?? 0) >= SHARE_LIMIT)
+        return { code: 'mention-limit', text: `The post has reached its limit of ${SHARE_LIMIT} mentions` };
     return undefined;
 }
 

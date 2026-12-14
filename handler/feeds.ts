@@ -7,7 +7,7 @@ import { LogContext } from '../lib/log';
 import { FeedView, ItemView, renderJson, renderRss, renderSubmissionsXml, submissionsJson } from '../lib/render';
 import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, checkExternalGuid, checkFeedFile, checkPostGuid } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
-import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, StoredItem } from '../lib/storage';
+import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, shareCount, StoredItem } from '../lib/storage';
 import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, parentRef, postsFeedUrl } from '../lib/urls';
 import { orderedCounts } from '../lib/reactions';
 import { hubLinks, hubUrl } from '../lib/websub';
@@ -157,7 +157,7 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
         description: space.topic,
         url: f => commentsFeedUrl(config, space, parentGuid, f, external) + query,
         // RFC-16: the counts of a post in a feed that the server doesn't write are on its comment feed
-        ...(parentGuid == postGuid && space.type == 'feed' ? { reactions: reactionCounts(space, meta, postGuid) } : {}),
+        ...(parentGuid == postGuid && space.type == 'feed' ? { reactions: reactionCounts(space, meta, postGuid), shares: shareCount(meta) } : {}),
         items,
     });
 }

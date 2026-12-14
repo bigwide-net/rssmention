@@ -69,6 +69,8 @@ export interface FeedView {
     archive?: ArchiveView; // an archive
     // RFC-16: the counts of the item whose replies the feed holds, if the server doesn't write its feed (feedComments)
     reactions?: Record<string, number>;
+    // RFC-17: the share count of that item, a number or "100+"
+    shares?: number | string;
     items: ItemView[];
 }
 
@@ -172,6 +174,7 @@ export function renderJson(config: Config, feed: FeedView): string {
         ...(feed.space.socialSpec ? { _source: { about: SOURCE_ABOUT, accounts: { socialspec: '@' + feed.space.socialSpec } } } : {}),
         ...(archive ? { _archive: archive } : {}),
         ...(feed.reactions ? { _reactions: feed.reactions } : {}),
+        ...(feed.shares ? { _shares: { count: feed.shares } } : {}),
         items: feed.items.map(jsonItem),
     }, null, 1);
 }
@@ -250,6 +253,7 @@ export function renderRss(config: Config, feed: FeedView): string {
         feed.space.socialSpec ? el('source:account', '@' + feed.space.socialSpec, { service: 'socialspec' }) : '',
         feed.archive ? '' : rssSubmissions(config, feed.space, !feed.postsHidden),
         ...rssReactions(feed.reactions),
+        feed.shares ? el('rm:shares', undefined, { count: feed.shares }) : '',
         ...feed.items.map(rssItem),
     ].filter(Boolean).join('\n');
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +

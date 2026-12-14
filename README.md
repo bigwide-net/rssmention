@@ -97,6 +97,12 @@ A feed accepts two kinds of replies, each at its own endpoint. Each can be enabl
   re-sending the webmention, like webmentions in general. A mention that no longer refers to the post is
   deleted.
 
+  Mentions are the post's shares in the sense of [RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md#share-counts)
+  (sharing posts that share, quote or link it): the comment feed of the post carries their number as
+  `"_shares": { "count": 3 }` (`<rm:shares count="3"/>` in RSS). A post takes at most 100 mentions. When it
+  reaches 100, it shows `"100+"` for good, even if mentions are deleted later, and further mentions are
+  rejected with `mention-limit`.
+
 The endpoint decides what a submission is. A reply sent as a comment that breaks the comment rules is
 rejected, even if it would be a valid mention. A source stays at the endpoint it was first sent to:
 sending it to the other one is rejected with `400`.

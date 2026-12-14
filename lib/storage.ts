@@ -81,6 +81,14 @@ export interface FeedFile {
     nextIndex?: number;
 }
 
+// RFC-17: the mentions of a post are its shares, counted up to this limit. Once a post reaches it, it shows
+// "100+" shares for good and takes no more mentions (RFC-4, Capped counts).
+export const SHARE_LIMIT = 100;
+
+// The share count to publish: the number of mentions, or "<limit>+" once the post reached the limit.
+export const shareCount = (meta: PostMeta | undefined): number | string | undefined =>
+    meta?.sharesCapped ? SHARE_LIMIT + '+' : meta?.mentions || undefined;
+
 export interface PostMeta {
     guid: string;
     // archive/group-published-<archive>.json contains the post (0 for posts of feedComments)
@@ -95,6 +103,8 @@ export interface PostMeta {
     total: number;
     // number of published mentions
     mentions?: number;
+    // RFC-17: the mentions (shares) reached SHARE_LIMIT once; the post shows "<limit>+" shares for good
+    sharesCapped?: boolean;
     // RFC-16: guid (post or comment) -> emoji -> number of reactions; only items with reactions
     reactions?: Record<string, Record<string, number>>;
 }
@@ -397,6 +407,7 @@ export async function addPublishedMention(space: string, item: StoredItem): Prom
     const file = mentionsPath(space, postGuid, 'published');
     await writeItems(file, [...await readItems(file), item], 'Mentions');
     meta.mentions = (meta.mentions ?? 0) + 1;
+    if (meta.mentions >= SHARE_LIMIT) meta.sharesCapped = true;
     await writePostMeta(space, meta);
 }
 

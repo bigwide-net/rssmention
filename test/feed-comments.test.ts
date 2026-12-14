@@ -5,7 +5,7 @@ import { createApp } from '../controller';
 import { processorDeps } from '../lib/processor';
 import { whenIdle } from '../lib/queue';
 import { clearStatuses } from '../lib/status';
-import { readComments, readMentions, readPostMeta } from '../lib/storage';
+import { readComments, readMentions, readPostMeta, SHARE_LIMIT, writePostMeta } from '../lib/storage';
 import { externalPostGuid } from '../lib/ids';
 import { escapeXml } from '../lib/render';
 import { ADMIN_TOKEN, BLOG_JSON, BLOG_XML, FeedItemSpec, jsonFeed, rssFeed, testConfig } from './helpers';
@@ -390,6 +390,32 @@ describe('feedComments', () => {
             const res = await request(app).put('/comments/blog/admin/posts/post-42/commenting').set(auth).send({ allowComments: false });
             expect(res.body).toEqual({ guid: 'post-42', allowComments: false });
             expect((await mention(`${CAROL}#cp2`, `${BLOG_XML}#post-42`)).body.message).toBe('Comments and mentions are disabled for this post');
+        });
+
+        it('counts mentions as RFC-17 shares on the comment feed of the post', async () => {
+            expect((await feed('/comments/blog/post/post-42.json'))._shares).toBeUndefined();
+            const card = `<blockquote class="sharing-card h-cite u-repost-of" cite="${POST_URL}"><p><strong>` +
+                `<a class="u-url p-name" href="${POST_URL}" data-feed-href="${BLOG_JSON}#post-42">Blog post</a></strong></p></blockquote><p>Read this.</p>`;
+            expect((await publishMention({ html: card })).status.status).toBe('success');
+            expect((await feed('/comments/blog/post/post-42.json'))._shares).toEqual({ count: 1 });
+            expect((await request(app).get('/comments/blog/post/post-42.xml')).text).toContain('<rm:shares count="1"/>');
+        });
+
+        it('stops counting and accepting mentions at the share limit, for good', async () => {
+            await publishMention();
+            await writePostMeta(S, { ...(await readPostMeta(S, POST))!, mentions: SHARE_LIMIT - 1 });
+            expect((await publishMention({ guid: 'cp2', link: 'https://carol.example/2' })).status.status).toBe('success');
+            expect(await readPostMeta(S, POST)).toMatchObject({ mentions: SHARE_LIMIT, sharesCapped: true });
+            expect((await feed('/comments/blog/post/post-42.json'))._shares).toEqual({ count: SHARE_LIMIT + '+' });
+            expect((await request(app).get('/comments/blog/post/post-42.xml')).text).toContain(`<rm:shares count="${SHARE_LIMIT}+"/>`);
+
+            sources[CAROL] = { status: 200, body: rssFeed([carolPost({ guid: 'cp3', link: 'https://carol.example/3' })]) };
+            expect((await mention(`${CAROL}#cp3`, `${BLOG_XML}#post-42`)).body.message).toBe(`The post has reached its limit of ${SHARE_LIMIT} mentions`);
+
+            sources[CAROL] = { status: 410, body: '' };
+            expect((await submit(`${CAROL}#cp2`, `${BLOG_XML}#post-42`, 'mention')).status).toEqual({ status: 'deleted' });
+            expect((await feed('/comments/blog/post/post-42.json'))._shares).toEqual({ count: SHARE_LIMIT + '+' });
+            expect((await mention(`${CAROL}#cp4`, `${BLOG_XML}#post-42`)).body.message).toBe(`The post has reached its limit of ${SHARE_LIMIT} mentions`);
         });
     });
 
