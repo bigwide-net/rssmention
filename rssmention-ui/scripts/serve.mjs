@@ -1,12 +1,12 @@
-// Dev server: feedboard-ui from dist/ and the example forum from example/ (or --data <dir>). The
-// forum's files are served with CORS, as feedboard serves its feeds. https://forum.example in the
+// Dev server: rssmention-ui from dist/ and the example forum from example/ (or --data <dir>). The
+// forum's files are served with CORS, as rssmention serves its feeds. https://forum.example in the
 // data files becomes this server's origin.
 //
 //   node scripts/serve.mjs [--port 8097] [--rewrite] [--no-root] [--theme <file.css>] [--data <dir>] [--config <json>]
 //
-// --rewrite: /p/* serves index.html (pretty URLs, as feedboard does). Without it, only /index.html?show=... works.
+// --rewrite: /p/* serves index.html (pretty URLs, as rssmention does). Without it, only /index.html?show=... works.
 // --no-root: / doesn't serve index.html.
-// --config: the content of /feedboard-ui-config.json, e.g. '{"theme-selector": false}'.
+// --config: the content of /rssmention-ui-config.json, e.g. '{"theme-selector": false}'.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -22,7 +22,7 @@ const theme = opt('--theme') && path.resolve(opt('--theme'));
 const data = path.resolve(opt('--data') ?? path.join(dir, 'example'));
 const dist = path.join(dir, 'dist');
 const config = opt('--config');
-const OWN = ['/index.html', '/feedboard-ui.js', '/feedboard-ui.css', '/theme.css'];
+const OWN = ['/index.html', '/rssmention-ui.js', '/rssmention-ui.css', '/theme.css'];
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown',
     '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
@@ -33,12 +33,12 @@ http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, origin).pathname);
     if (p == '/' && root || rewrite && p.startsWith('/p/'))
         p = '/index.html';
-    if (p == '/feedboard-ui-config.json' && config != undefined) {
+    if (p == '/rssmention-ui-config.json' && config != undefined) {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
         res.end(config);
         return;
     }
-    const own = OWN.includes(p) || p.startsWith('/feedboard-themes/');
+    const own = OWN.includes(p) || p.startsWith('/rssmention-themes/');
     const base = own ? (p == '/theme.css' && theme ? path.dirname(theme) : dist) : data;
     const file = own && p == '/theme.css' && theme ? theme : path.join(base, p);
     if (!file.startsWith(base) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
@@ -60,6 +60,6 @@ http.createServer((req, res) => {
     res.writeHead(200, headers);
     res.end(body);
 }).listen(port, () => {
-    console.log(`feedboard-ui dev server: http://localhost:${port}/  (data: ${path.relative(process.cwd(), data) || '.'})`);
+    console.log(`rssmention-ui dev server: http://localhost:${port}/  (data: ${path.relative(process.cwd(), data) || '.'})`);
     console.log(`  /p/* rewrite: ${rewrite ? 'on' : 'off'}, / serves index.html: ${root ? 'yes' : 'no'}${theme ? `, theme: ${theme}` : ''}`);
 });

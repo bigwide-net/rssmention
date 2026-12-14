@@ -1,8 +1,8 @@
 {
-  "name": "feedboard-ui",
+  "name": "rssmention-ui",
   "version": "0.1.0",
   "private": true,
-  "description": "A single-page website for a feedboard forum: its boards, posts and comment trees, rendered in the browser from host-meta.json and the boards' JSON Feeds.",
+  "description": "A single-page website for a rssmention forum: its boards, posts and comment trees, rendered in the browser from host-meta.json and the boards' JSON Feeds.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",

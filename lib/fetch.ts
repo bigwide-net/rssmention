@@ -18,8 +18,8 @@ export interface FetchResult {
 
 export class FetchError extends Error {}
 
-// FEEDBOARD_ALLOW_PRIVATE_TARGETS=true allows private addresses (local development and tests).
-const allowPrivate = () => process.env.FEEDBOARD_ALLOW_PRIVATE_TARGETS == 'true';
+// RSSMENTION_ALLOW_PRIVATE_TARGETS=true allows private addresses (local development and tests).
+const allowPrivate = () => process.env.RSSMENTION_ALLOW_PRIVATE_TARGETS == 'true';
 
 // Checks a URL for use as webmention source. Returns an error message, or undefined if acceptable.
 export function checkSourceUrl(source: string): string | undefined {
@@ -53,7 +53,7 @@ export interface HttpResponse {
     headers: http.IncomingHttpHeaders;
 }
 
-const USER_AGENT = 'feedboard/1.0 (+https://rssmention.bigwide.net/)';
+const USER_AGENT = 'rssmention/1.0 (+https://rssmention.bigwide.net/)';
 
 /**
  * One HTTP request without following redirects, to a public address only (unless private targets are

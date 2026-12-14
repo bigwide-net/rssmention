@@ -1,4 +1,4 @@
-// JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/) with the extensions feedboard writes:
+// JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/) with the extensions rssmention writes:
 // _source (RFC-1: markdown, accounts, inReplyTo, comments), _commenting and _submissions (RFC-4),
 // _mention (rssmention), _archive (RFC-13), _reactions (RFC-16). Items become the Post objects that postviewer
 // (bigwide-net/lib) renders.
@@ -20,7 +20,7 @@ export interface JsonFeedAttachment {
 }
 
 /** source:comments (RFC-1): the feed of an item's direct replies. `count`: direct replies,
- *  `total`: replies at all levels (feedboard gives it for posts only). */
+ *  `total`: replies at all levels (rssmention gives it for posts only). */
 export interface SourceComments {
     feedUrl?: string;
     count?: number;

@@ -1,4 +1,4 @@
-/* feedboard-ui's default look. Built into feedboard-ui.css after the post styles of postviewer and the
+/* rssmention-ui's default look. Built into rssmention-ui.css after the post styles of postviewer and the
    follow dialog of lib/follow (scripts/build.mjs).
 
    Theming: /theme.css is loaded after this file. A theme usually only sets the --fb-* tokens below
@@ -403,7 +403,7 @@ a.fb-time:hover { text-decoration: underline; }
 .fb-footer-text { margin-bottom: 12px; color: var(--fb-text-2); font-family: var(--fb-ui-font); font-size: 14px; }
 .fb-footer-text p { margin: 0 0 6px; }
 
-/* The follow dialog in feedboard-ui's fonts. Its CSS expects headings and paragraphs without margins. */
+/* The follow dialog in rssmention-ui's fonts. Its CSS expects headings and paragraphs without margins. */
 .fd { border-color: var(--fb-line); border-radius: var(--fb-radius); }
 .fd h2, .fd h3, .fd p { margin: 0; }
 .fd-head { align-items: flex-start; padding: 18px 18px 18px 32px; }

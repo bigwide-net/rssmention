@@ -1,4 +1,4 @@
-// The forum's URLs and navigation. Two URL styles, for the two kinds of servers feedboard-ui runs on:
+// The forum's URLs and navigation. Two URL styles, for the two kinds of servers rssmention-ui runs on:
 //
 //   pretty (the server rewrites /p/* to /index.html)   query (a plain static server)
 //   /                                                  /index.html (or / if the server maps it)
@@ -12,7 +12,7 @@
 // pages are numbered like the RFC-13 archives (posts.000003.json is page 3), so their URLs never
 // change. A post page names the archive that holds the post, if it isn't in the feed file. A comment
 // is its post's page + #<comment id>. Both styles are always understood; links use the style the
-// server supports (detectUrlStyle). feedboard itself rewrites /p/*.
+// server supports (detectUrlStyle). rssmention itself rewrites /p/*.
 //
 // Navigation works like a client-side router: clicks on links to pages of the forum change the URL
 // with pushState and render the page without loading it again.
@@ -124,10 +124,10 @@ export const isSitePath = (pathname: string) => pathname == '/' || pathname == '
 
 /* ---------- Detecting the URL style ---------- */
 
-export const STYLE_KEY = 'feedboard-ui.urlStyle';
+export const STYLE_KEY = 'rssmention-ui.urlStyle';
 export const STYLE_MAX_AGE = 7 * 24 * 3600 * 1000;
-/** index.html says that it is feedboard-ui's: <meta name="generator" content="feedboard-ui">. */
-const MARKER = /<meta\s+name=["']?generator["']?\s+content=["']?feedboard-ui/i;
+/** index.html says that it is rssmention-ui's: <meta name="generator" content="rssmention-ui">. */
+const MARKER = /<meta\s+name=["']?generator["']?\s+content=["']?rssmention-ui/i;
 
 interface StoredStyle extends UrlStyle {
     until: number;
@@ -148,7 +148,7 @@ function store(style: UrlStyle): void {
     } catch { /* not remembered: probed again next time */ }
 }
 
-/** Whether `path` serves feedboard-ui's index.html. Undefined if the request failed (offline...). */
+/** Whether `path` serves rssmention-ui's index.html. Undefined if the request failed (offline...). */
 async function servesIndex(path: string, fetchFn: typeof fetch): Promise<boolean | undefined> {
     try {
         const res = await fetchFn(path, {cache: 'no-store', credentials: 'omit'});
@@ -159,7 +159,7 @@ async function servesIndex(path: string, fetchFn: typeof fetch): Promise<boolean
 }
 
 /** Which URLs the server supports: whether it rewrites /p/* to /index.html (probed with
- *  /p/feedboard-ui-probe) and serves index.html at /. A page loaded from such a URL answers it
+ *  /p/rssmention-ui-probe) and serves index.html at /. A page loaded from such a URL answers it
  *  without a request. The result is kept in localStorage for 7 days. */
 export async function detectUrlStyle(pathname: string, fetchFn: typeof fetch = fetch): Promise<UrlStyle> {
     const known = {pretty: pathname.startsWith('/p/'), root: pathname == '/'};
@@ -171,7 +171,7 @@ export async function detectUrlStyle(pathname: string, fetchFn: typeof fetch = f
         return style;
     }
     const [pretty, root] = await Promise.all([
-        known.pretty || servesIndex('/p/feedboard-ui-probe', fetchFn),
+        known.pretty || servesIndex('/p/rssmention-ui-probe', fetchFn),
         known.root || servesIndex('/', fetchFn),
     ]);
     const style = {pretty: !!pretty, root: !!root};

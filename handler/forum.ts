@@ -3,7 +3,7 @@
 // `forum`) and lists its boards (RFC-15 feed links): the feeds of its groups and feeds on other servers, so that clients find all of them from
 // the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar and /.well-known/about.md its
 // profile. With config.ui, the host also serves the web
-// interface, feedboard-ui, at / and /p/*.
+// interface, rssmention-ui, at / and /p/*.
 import { ForumConfig, forumHost, getConfig, ImageFile, SpaceConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
@@ -151,9 +151,9 @@ export async function groupIconHandler(_log: LogContext, event: IncomingHttpRequ
     return imageResponse(event, space.type == 'group' ? space.icon : undefined);
 }
 
-// ---- The web interface (config.ui): feedboard-ui on every forum's host ----
+// ---- The web interface (config.ui): rssmention-ui on every forum's host ----
 
-// What the interface reads at /feedboard-ui-config.json: no theme selector (the theme is the forum's).
+// What the interface reads at /rssmention-ui-config.json: no theme selector (the theme is the forum's).
 const UI_SETTINGS = JSON.stringify({ 'theme-selector': false });
 
 function getUi(event: IncomingHttpRequest) {
@@ -169,16 +169,16 @@ export async function forumPageHandler(_log: LogContext, event: IncomingHttpRequ
     return new RawResponse(ui.indexHtml, 'text/html; charset=utf-8');
 }
 
-/** /: the interface's page, on a forum's host. Otherwise it only says that feedboard runs. */
+/** /: the interface's page, on a forum's host. Otherwise it only says that rssmention runs. */
 export async function rootHandler(log: LogContext, event: IncomingHttpRequest) {
-    return getConfig().ui && forumOf(requestHost(event.headers)) ? forumPageHandler(log, event) : new RawResponse('feedboard running', 'text/html; charset=utf-8');
+    return getConfig().ui && forumOf(requestHost(event.headers)) ? forumPageHandler(log, event) : new RawResponse('rssmention running', 'text/html; charset=utf-8');
 }
 
 const UI_ASSETS: Record<string, { type: string, body: (ui: UiConfig, forum: ForumConfig) => string | Buffer }> = {
-    'feedboard-ui.js': { type: 'text/javascript; charset=utf-8', body: ui => ui.script },
-    'feedboard-ui.css': { type: 'text/css; charset=utf-8', body: ui => ui.style },
+    'rssmention-ui.js': { type: 'text/javascript; charset=utf-8', body: ui => ui.script },
+    'rssmention-ui.css': { type: 'text/css; charset=utf-8', body: ui => ui.style },
     'theme.css': { type: 'text/css; charset=utf-8', body: (_ui, forum) => forum.theme ?? '' },
-    'feedboard-ui-config.json': { type: 'application/json; charset=utf-8', body: () => UI_SETTINGS },
+    'rssmention-ui-config.json': { type: 'application/json; charset=utf-8', body: () => UI_SETTINGS },
 };
 
 export const UI_ASSET_FILES = Object.keys(UI_ASSETS);

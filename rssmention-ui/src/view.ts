@@ -127,7 +127,7 @@ function notFound(): HTMLElement {
 function nothing(s: Site): HTMLElement {
     return newHtml('section', {class: 'fb-notfound'}, [
         newHtml('h2', {}, 'No boards yet'),
-        newHtml('p', {}, `${s.host} lists no boards. feedboard-ui shows the JSON Feeds that /.well-known/host-meta.json links with the relation https://bigwide.net/ns/feed.`),
+        newHtml('p', {}, `${s.host} lists no boards. rssmention-ui shows the JSON Feeds that /.well-known/host-meta.json links with the relation https://bigwide.net/ns/feed.`),
     ]);
 }
 

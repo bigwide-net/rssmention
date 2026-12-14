@@ -1,5 +1,5 @@
 {
-  "name": "feedboard",
+  "name": "rssmention",
   "version": "1.0.0",
   "description": "Discussion boards and feed comments with rssmention (RSS / JSON Feed plus Webmention)",
   "private": true,

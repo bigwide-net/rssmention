@@ -135,7 +135,7 @@ export interface ForumConfig {
     boards: ForumBoard[];
     // ids of the forum's groups, in that order
     groups: string[];
-    // CSS served at /theme.css with the web interface (config.ui), e.g. a theme of feedboard-ui
+    // CSS served at /theme.css with the web interface (config.ui), e.g. a theme of rssmention-ui
     theme?: string;
 }
 
@@ -155,7 +155,7 @@ export interface ExternalBoard {
 const FEED_TYPES: Record<string, string> = { json: 'application/feed+json', rss: 'application/rss+xml', atom: 'application/atom+xml' };
 
 /**
- * Optional: the web interface of the forums, a build of feedboard-ui (feedboard-ui/dist), served on every
+ * Optional: the web interface of the forums, a build of rssmention-ui (rssmention-ui/dist), served on every
  * forum's host at / and /p/*. The files are read at startup.
  */
 export interface UiConfig {
@@ -164,7 +164,7 @@ export interface UiConfig {
     style: Buffer;
 }
 
-export const UI_FILES = { indexHtml: 'index.html', script: 'feedboard-ui.js', style: 'feedboard-ui.css' } as const;
+export const UI_FILES = { indexHtml: 'index.html', script: 'rssmention-ui.js', style: 'rssmention-ui.css' } as const;
 
 /**
  * The WebSub hub (lib/websub.ts) for the groups' posts feeds. At most `maxSubscribers` subscriptions over
@@ -195,7 +195,7 @@ export interface Config {
     feedComments: Record<string, SpaceConfig>;
     // The forums, by the host they are served on (a request's host picks one, see handler/forum.ts).
     forums: ForumConfig[];
-    // The forums' web interface (feedboard-ui), if configured.
+    // The forums' web interface (rssmention-ui), if configured.
     ui?: UiConfig;
     websub: WebSubConfig;
 }
@@ -597,7 +597,7 @@ function parseExternalBoard(where: string, raw: any): ExternalBoard {
     };
 }
 
-// `ui`: the directory of a feedboard-ui build, relative to the config file.
+// `ui`: the directory of a rssmention-ui build, relative to the config file.
 function parseUi(raw: any, baseDir: string): UiConfig | undefined {
     const dir = requireString('ui', raw, true);
     if (!dir) return undefined;
@@ -653,7 +653,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     } catch (err: any) {
         throw new ConfigError('Config is not valid JSON5: ' + err.message);
     }
-    const baseUrl = env.FEEDBOARD_BASE_URL || raw.baseUrl;
+    const baseUrl = env.RSSMENTION_BASE_URL || raw.baseUrl;
     let parsedBase: URL;
     try {
         parsedBase = new URL(baseUrl);
@@ -669,9 +669,9 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     if (raw.sendMentions !== undefined && typeof raw.sendMentions != 'boolean')
         throw new ConfigError('sendMentions must be a boolean');
     return {
-        port: Number(env.FEEDBOARD_PORT) || raw.port || 3040,
+        port: Number(env.RSSMENTION_PORT) || raw.port || 3040,
         baseUrl: baseUrl.replace(/\/+$/, ''),
-        varDir: env.FEEDBOARD_VAR || raw.varDir || './var',
+        varDir: env.RSSMENTION_VAR || raw.varDir || './var',
         sendMentions: raw.sendMentions ?? true,
         moderators: parseModerators('moderators', raw.moderators),
         groups,
@@ -682,7 +682,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     };
 }
 
-export function loadConfig(file = process.env.FEEDBOARD_CONFIG || './feedboard.json5'): Config {
+export function loadConfig(file = process.env.RSSMENTION_CONFIG || './rssmention.json5'): Config {
     return parseConfig(readFileSync(file, 'utf8'), process.env, path.dirname(file));
 }
 

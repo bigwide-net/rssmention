@@ -26,7 +26,7 @@ export const replyFallbackHtml = (href: string, text: string) =>
     `<p class="without-extension-source-inreplyto">In reply to <a href="${escapeHtml(href)}">${escapeHtml(text)}</a></p>`;
 
 // The body of a republished item: comments and mentions start with the "In reply to …" line, which
-// feedboard adds (RFC-4: clients don't send it, and submitted ones were removed). Posts have no inReplyTo.
+// rssmention adds (RFC-4: clients don't send it, and submitted ones were removed). Posts have no inReplyTo.
 const itemHtml = (view: ItemView, ref: InReplyTo | undefined) =>
     (ref ? replyFallbackHtml(ref.url ?? ref.value, ref.feedTitle ?? ref.value) : '') + view.item.content_html;
 
@@ -101,7 +101,7 @@ export function submissionsJson(config: Config, space: SpaceConfig, posts = true
             ...(space.reactions ? { reactions: space.reactions.join('') } : {}),
             ...(space.acceptMentions ? { mentions: { url: mentionUrl(config, space), republish: MENTION_REPUBLISH } } : {}),
         },
-        // feedboard always republishes in full; RFC-4 also defines 'summary' and 'no'.
+        // rssmention always republishes in full; RFC-4 also defines 'summary' and 'no'.
         republish: 'full',
     };
 }

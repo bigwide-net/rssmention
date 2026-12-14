@@ -1,8 +1,8 @@
-// Copy to feedboard.json5 (or point FEEDBOARD_CONFIG at it).
+// Copy to rssmention.json5 (or point RSSMENTION_CONFIG at it).
 {
-    port: 3040,                                   // FEEDBOARD_PORT overrides
-    baseUrl: "https://feedboard.twowavesandadot.blog", // public URL of this service; FEEDBOARD_BASE_URL overrides
-    // varDir: "./var",                           // FEEDBOARD_VAR overrides
+    port: 3040,                                   // RSSMENTION_PORT overrides
+    baseUrl: "https://rssmention.twowavesandadot.blog", // public URL of this service; RSSMENTION_BASE_URL overrides
+    // varDir: "./var",                           // RSSMENTION_VAR overrides
     // sendMentions: true,                        // send RFC-11 mentions for republished posts and comments
     moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (RFC-10 identities: domains)
     // websub: {                                  // the WebSub hub of the posts feeds, at /websub (false: none)
@@ -76,7 +76,7 @@
         },
     },
 
-    // ui: "feedboard-ui/dist", // optional: serve the web interface (a build of feedboard-ui, relative to this file) on the forums' hosts
+    // ui: "rssmention-ui/dist", // optional: serve the web interface (a build of rssmention-ui, relative to this file) on the forums' hosts
 
     forums: [ // optional: groups as the boards of forums, each on a host of its own, described in its /.well-known/host-meta.json
         {
@@ -85,7 +85,7 @@
             description: "Discussions about RSS, podcasts and open social networks", // optional
             // avatar: "forum/avatar.png", // optional, relative to this file: served at /icon.png. Square, >= 400x400 pixels
             // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
-            // theme: "feedboard-ui/themes/paper.css", // optional, with ui: the web interface's theme, relative to this file
+            // theme: "rssmention-ui/themes/paper.css", // optional, with ui: the web interface's theme, relative to this file
             groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
         },
     ],

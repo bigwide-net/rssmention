@@ -19,9 +19,9 @@ const MAX_ARCHIVE_SEARCH = 6;
 
 /* ---------- Embeds ---------- */
 
-const CONSENT_KEY = 'feedboard-ui.embeds';
+const CONSENT_KEY = 'rssmention-ui.embeds';
 
-/** Where the visitor's consent to embeds lives, by feedboard-ui-config.json: 'on' allows all,
+/** Where the visitor's consent to embeds lives, by rssmention-ui-config.json: 'on' allows all,
  *  'consent' asks per service and remembers the answer in localStorage, 'off' allows nothing. */
 export function createConsent(embeds: Config['embeds']): EmbedConsentApi {
     if (embeds == 'on')
@@ -170,7 +170,7 @@ function commentsSection(site: Site, item: JsonFeedItem, board: Board, archive: 
         section.removeAttribute('aria-busy');
         ready();
     };
-    // Without a count (other feeds than feedboard's), the feed tells.
+    // Without a count (other feeds than rssmention's), the feed tells.
     if (!feedUrl || known == 0) {
         if (open)
             addHtml(section, 'p', {class: 'fb-empty'}, 'No comments yet.');

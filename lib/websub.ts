@@ -16,7 +16,7 @@
  *   callback's domain, unlike a User-Agent or an address, can't be faked: the hub calls the callback, and it
  *   must echo a random challenge.
  *
- * The subscriptions are kept in $FEEDBOARD_VAR/websub.json.
+ * The subscriptions are kept in $RSSMENTION_VAR/websub.json.
  */
 import { createHmac, randomBytes } from 'crypto';
 import path from 'path';

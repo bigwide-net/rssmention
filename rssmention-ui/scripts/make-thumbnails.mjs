@@ -13,7 +13,7 @@ const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PORT = 8191;
 const out = path.join(dir, 'themes/thumbs');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'feedboard-ui-thumbs-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rssmention-ui-thumbs-'));
 fs.mkdirSync(out, { recursive: true });
 
 const { themes } = JSON.parse(fs.readFileSync(path.join(dir, 'themes/themes.json'), 'utf8'));

@@ -16,7 +16,7 @@ const BOB = 'https://bob.example/feed.json';
 const CAROL = 'https://carol.example/feed.xml';
 const POST_URL = 'https://blog.example/2026/11/post-42';
 const POST = externalPostGuid('blog', 'post-42');
-// The "In reply to …" line feedboard starts comments and mentions with (RFC-4): the blog post's link and the feed's title.
+// The "In reply to …" line rssmention starts comments and mentions with (RFC-4): the blog post's link and the feed's title.
 const IN_REPLY = `<p class="without-extension-source-inreplyto">In reply to <a href="${POST_URL}">The Blog</a></p>`;
 
 describe('feedComments', () => {

@@ -1,4 +1,4 @@
-/* feedboard-ui theme "contrast": black and white, underlined links, thick focus rings and larger type.
+/* rssmention-ui theme "contrast": black and white, underlined links, thick focus rings and larger type.
    Follows the system's dark mode with white on black. */
 :root:root {
     --fb-bg: #ffffff;

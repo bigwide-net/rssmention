@@ -1,5 +1,5 @@
 // The shared libraries (@lib/*: postviewer, socialspec, follow) are bigwide-net/lib, checked out
-// next to the feedboard repository (../../lib from here). See README.md.
+// next to the rssmention repository (../../lib from here). See README.md.
 module.exports = {
   testEnvironment: 'jsdom',
   roots: ['<rootDir>/test'],

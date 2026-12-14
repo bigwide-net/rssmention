@@ -1,4 +1,4 @@
-// feedboard-ui: a single-page website for a feedboard forum. index.html loads this script, which reads
+// rssmention-ui: a single-page website for a rssmention forum. index.html loads this script, which reads
 // the forum's host-meta.json and its boards' feeds (data.ts) and renders the page for the URL
 // (router.ts, view.ts). See README.md.
 import { initFollow } from '@lib/follow/src/follow';
@@ -85,7 +85,7 @@ async function start(): Promise<void> {
 }
 
 start().catch(e => {
-    console.error('feedboard-ui:', e);
+    console.error('rssmention-ui:', e);
     document.body.dataset.state = 'error';
     const app = document.getElementById('fb-app');
     if (app)

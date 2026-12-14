@@ -233,7 +233,7 @@ describe('moderation queue', () => {
 
     describe('the queue feed', () => {
         it('has the avatar of the group\'s forum as its icon, the combined queue that of the only forum', async () => {
-            const dir = mkdtempSync(path.join(os.tmpdir(), 'feedboard-avatar-'));
+            const dir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-avatar-'));
             try {
                 const avatar = path.join(dir, 'logo.png');
                 writeFileSync(avatar, 'png');

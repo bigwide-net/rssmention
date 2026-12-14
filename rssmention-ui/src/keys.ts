@@ -3,7 +3,7 @@
 // to the top and marked (fb-current).
 
 const STEP: Record<string, number> = {j: 1, n: 1, k: -1, p: -1};
-/** The items' scroll-margin-top (feedboard-ui.css). */
+/** The items' scroll-margin-top (rssmention-ui.css). */
 const TOP = 16;
 export const KEY_ITEMS = '.fb-threads > .fb-thread, .fb-post, .fb-comments > .fb-comment';
 

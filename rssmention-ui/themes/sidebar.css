@@ -1,4 +1,4 @@
-/* feedboard-ui theme "sidebar": on wide screens the forum's header and the boards stay in a column on the
+/* rssmention-ui theme "sidebar": on wide screens the forum's header and the boards stay in a column on the
    left, the board or discussion on the right. Shows that a theme can change the layout, not only colors. */
 :root:root {
     --fb-bg: #eef1f4;

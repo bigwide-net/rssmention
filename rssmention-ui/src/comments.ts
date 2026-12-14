@@ -1,4 +1,4 @@
-// A post's comment tree. feedboard publishes the direct replies of every post and comment as a feed of
+// A post's comment tree. rssmention publishes the direct replies of every post and comment as a feed of
 // its own (source:comments feedUrl, with the number of replies), so the tree is loaded level by level:
 // breadth first, a limited number of feeds at once and in total (MAX_FEEDS). Replies beyond that get a
 // "Show n replies" button that loads their subtree. Mentions (_mention) are shown as links.

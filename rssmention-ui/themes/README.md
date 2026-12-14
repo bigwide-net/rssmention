@@ -1,9 +1,9 @@
-# feedboard-ui themes
+# rssmention-ui themes
 
 A theme is a `theme.css` that replaces the empty one next to `index.html`. Copy one of these files over
-`/theme.css`, or write your own (feedboard serves a theme per forum, see the main README). feedboard-ui
-loads it after `feedboard-ui.css`, so it can override any rule; most themes only set the `--fb-*` tokens
-listed at the top of `src/feedboard-ui.css`.
+`/theme.css`, or write your own (rssmention serves a theme per forum, see the main README). rssmention-ui
+loads it after `rssmention-ui.css`, so it can override any rule; most themes only set the `--fb-*` tokens
+listed at the top of `src/rssmention-ui.css`.
 
 | Theme | |
 | --- | --- |
@@ -24,5 +24,5 @@ listed at the top of `src/feedboard-ui.css`.
   soon as `theme.css` has any rules.
 - **Theme selector.** `themes.json` lists the themes in the selector's order. The build copies them with
   their thumbnails (`thumbs/<id>.jpg`, plus `default.jpg` for the default look) to
-  `dist/feedboard-themes/`. `node scripts/make-thumbnails.mjs` makes the thumbnails from the example
+  `dist/rssmention-themes/`. `node scripts/make-thumbnails.mjs` makes the thumbnails from the example
   forum (after `npm run build`).

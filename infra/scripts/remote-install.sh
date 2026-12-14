@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs ON THE SERVER inside the install dir, as root. Expects, in the current directory:
-#   dist/  package.json  package-lock.json  feedboard.json5  feedboard.env  feedboard.service
+#   dist/  package.json  package-lock.json  rssmention.json5  rssmention.env  rssmention.service
 # Usage: remote-install.sh <dataDir>
 set -e
 
@@ -18,23 +18,24 @@ mkdir -p "$DATA_DIR"
 chown -R "$RUN_USER" "$DATA_DIR"
 
 # Config and env file hold admin tokens and API keys.
-chown "$RUN_USER" feedboard.json5 feedboard.env
-chmod 600 feedboard.json5 feedboard.env
+chown "$RUN_USER" rssmention.json5 rssmention.env
+chmod 600 rssmention.json5 rssmention.env
 
-# feedboard was called rssmention before: retire its unit and files, which hold the same port.
-if [ -f /etc/systemd/system/rssmention.service ]; then
-  echo "Removing the old rssmention service..."
-  systemctl disable --now rssmention || true
-  rm -f /etc/systemd/system/rssmention.service
+# Retire the unit and files of the service's interim name, which hold the same port.
+OLD_NAME=feedboard
+if [ -f "/etc/systemd/system/$OLD_NAME.service" ]; then
+  echo "Removing the old $OLD_NAME service..."
+  systemctl disable --now "$OLD_NAME" || true
+  rm -f "/etc/systemd/system/$OLD_NAME.service"
 fi
-rm -f rssmention.json5 rssmention.env
+rm -f "$OLD_NAME.json5" "$OLD_NAME.env"
 
 echo "Installing systemd unit..."
 NODE_BIN="$(command -v node || echo /usr/bin/node)"
-sed "s|__NODE__|$NODE_BIN|g" feedboard.service > /etc/systemd/system/feedboard.service
+sed "s|__NODE__|$NODE_BIN|g" rssmention.service > /etc/systemd/system/rssmention.service
 systemctl daemon-reload
-systemctl enable feedboard
-systemctl restart feedboard
+systemctl enable rssmention
+systemctl restart rssmention
 
 echo "Install complete. Service status:"
-systemctl --no-pager status feedboard | head -n 5 || true
+systemctl --no-pager status rssmention | head -n 5 || true

@@ -1,11 +1,11 @@
 // The theme color of host-meta.json, and the theme selector: a row of theme thumbnails at the bottom
-// of the page (feedboard-ui-config.json "theme-selector"). A click puts the theme on the page until it is
+// of the page (rssmention-ui-config.json "theme-selector"). A click puts the theme on the page until it is
 // reloaded; the text under the row says which file to copy to keep it. The themes are in
-// /feedboard-themes/: index.json (the list), <id>.css and <id>.jpg (the thumbnail).
+// /rssmention-themes/: index.json (the list), <id>.css and <id>.jpg (the thumbnail).
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
 import type { Site } from './data';
 
-export const THEMES_DIR = '/feedboard-themes/';
+export const THEMES_DIR = '/rssmention-themes/';
 
 export interface ThemeInfo {
     id: string;
@@ -14,7 +14,7 @@ export interface ThemeInfo {
 
 const themeLink = () => document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href="/theme.css"]');
 
-/** Whether /theme.css has any rules: a theme replaces feedboard-ui's look, and the theme color. */
+/** Whether /theme.css has any rules: a theme replaces rssmention-ui's look, and the theme color. */
 export function hasTheme(): boolean {
     const link = themeLink();
     try {
@@ -63,11 +63,11 @@ async function loadThemes(): Promise<ThemeInfo[]> {
     }
 }
 
-/** The theme selector, or undefined if /feedboard-themes/ has no themes. */
+/** The theme selector, or undefined if /rssmention-themes/ has no themes. */
 export async function themeSelector(s: Site): Promise<HTMLElement | undefined> {
     const themes = await loadThemes();
     if (!themes.length) {
-        console.warn(`feedboard-ui: theme-selector is on, but ${THEMES_DIR}index.json has no themes`);
+        console.warn(`rssmention-ui: theme-selector is on, but ${THEMES_DIR}index.json has no themes`);
         return undefined;
     }
     const original = themeLink();
@@ -76,10 +76,10 @@ export async function themeSelector(s: Site): Promise<HTMLElement | undefined> {
     addHtml(box, 'h2', {id: 'fb-themes-title', class: 'fb-kicker'}, 'Try a theme');
     const row = addHtml(box, 'div', {class: 'fb-theme-row', role: 'group', 'aria-label': 'Themes'});
     const keep = addHtml(box, 'p', {class: 'fb-theme-help'});
-    addHtml(box, 'p', {class: 'fb-theme-help'}, ['To remove this theme selector, add a file ', newHtml('code', {}, 'feedboard-ui-config.json'),
+    addHtml(box, 'p', {class: 'fb-theme-help'}, ['To remove this theme selector, add a file ', newHtml('code', {}, 'rssmention-ui-config.json'),
         ' next to ', newHtml('code', {}, 'index.html'), ', e.g. with ', newHtml('code', {}, '{ "theme-selector": false }'), '.']);
 
-    // The site's own theme.css (if it has one), feedboard-ui's default look, then the themes.
+    // The site's own theme.css (if it has one), rssmention-ui's default look, then the themes.
     const choices = [
         ...own ? [{id: 'current', title: 'Current theme'}] : [],
         {id: 'default', title: 'Default'},
@@ -101,7 +101,7 @@ export async function themeSelector(s: Site): Promise<HTMLElement | undefined> {
         applyThemeColor(s, id == 'default' || id == 'current' && !own);
         const theme = choices.find(c => c.id == id)!;
         keep.replaceChildren(...id == 'current' ? ['This is the site’s theme (', newHtml('code', {}, 'theme.css'), '). Click a theme to try it on this page, until you reload it.']
-            : id == 'default' ? ['To keep feedboard-ui’s default look, make ', newHtml('code', {}, 'theme.css'), ' next to ', newHtml('code', {}, 'index.html'), ' an empty file.']
+            : id == 'default' ? ['To keep rssmention-ui’s default look, make ', newHtml('code', {}, 'theme.css'), ' next to ', newHtml('code', {}, 'index.html'), ' an empty file.']
             : [`To keep “${theme.title}”, copy `, newHtml('code', {}, `${THEMES_DIR.slice(1)}${id}.css`), ' to ', newHtml('code', {}, 'theme.css'),
                 ' next to ', newHtml('code', {}, 'index.html'), ', replacing it.']);
     };

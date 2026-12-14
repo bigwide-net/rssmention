@@ -1,5 +1,5 @@
 // Checking RFC-10 identity tokens: short-lived JWTs (RFC 9068, RS256) that the issuer of a user's domain
-// signs to prove to feedboard that the domain's owner acts, e.g. a moderator who reads the moderation
+// signs to prove to rssmention that the domain's owner acts, e.g. a moderator who reads the moderation
 // queue or approves a submission. The issuer is found from the domain in `sub`: its host-meta.json has
 // a link to the JWK Set with the keys, which also names the issuer that `iss` must equal. The issuer may
 // be a PUPS server (RFC-6) or anything else that the domain names there.

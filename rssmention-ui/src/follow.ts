@@ -68,7 +68,7 @@ export function followDialog(): HTMLDialogElement {
     addHtml(d, 'div', {class: 'fd-foot'}, newHtml('button', {type: 'button', class: 'fd-back', 'data-fd-close': ''}, ['← ', newHtml('span', {id: 'fd-back'})]));
 
     // "New to feeds?" only after "I don't have a reader yet": while no reader is picked, lib/follow
-    // shows it at once, so the link seemed to do nothing (.fb-fd-help, feedboard-ui.css).
+    // shows it at once, so the link seemed to do nothing (.fb-fd-help, rssmention-ui.css).
     const help = (on: boolean) => {
         d.classList.toggle('fb-fd-help', on);
         d.querySelector('.fd-none')!.setAttribute('aria-pressed', String(on));

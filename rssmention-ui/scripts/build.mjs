@@ -1,9 +1,9 @@
-// Builds feedboard-ui into dist/: index.html, feedboard-ui.js, feedboard-ui.css, theme.css (empty),
-// and the themes in feedboard-themes/ (index.json, <id>.css, <id>.jpg thumbnails from themes/thumbs/,
+// Builds rssmention-ui into dist/: index.html, rssmention-ui.js, rssmention-ui.css, theme.css (empty),
+// and the themes in rssmention-themes/ (index.json, <id>.css, <id>.jpg thumbnails from themes/thumbs/,
 // see scripts/make-thumbnails.mjs). `node scripts/build.mjs debug` keeps the files readable (with a
-// source map). No feedboard-ui-config.json: without one, the page shows the theme selector.
+// source map). No rssmention-ui-config.json: without one, the page shows the theme selector.
 // The shared libraries (@lib/*: postviewer, socialspec, follow) come from ../../lib, a checkout of
-// bigwide-net/lib next to the feedboard repository (tsconfig.json).
+// bigwide-net/lib next to the rssmention repository (tsconfig.json).
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +18,7 @@ fs.mkdirSync(out, { recursive: true });
 
 await esbuild.build({
     entryPoints: [path.join(dir, 'src/main.ts')],
-    outfile: path.join(out, 'feedboard-ui.js'),
+    outfile: path.join(out, 'rssmention-ui.js'),
     bundle: true,
     format: 'iife',
     target: 'es2020',
@@ -27,25 +27,25 @@ await esbuild.build({
     legalComments: 'none',
     alias: { '@lib': lib },
     nodePaths: [path.join(lib, 'node_modules')],
-    banner: { js: '/* feedboard-ui: https://github.com/bigwide-net — MIT license. Includes DOMPurify (Apache-2.0 or MPL-2.0). */' },
+    banner: { js: '/* rssmention-ui: https://github.com/bigwide-net — MIT license. Includes DOMPurify (Apache-2.0 or MPL-2.0). */' },
     logLevel: 'info',
 });
 
-// The post renderer's styles (without its Tailwind utilities), the follow dialog's, then feedboard-ui's own.
+// The post renderer's styles (without its Tailwind utilities), the follow dialog's, then rssmention-ui's own.
 const css = [
     path.join(lib, 'postviewer/css/postviewer.css'),
     path.join(lib, 'follow/css/follow-dialog.css'),
-    path.join(dir, 'src/feedboard-ui.css'),
+    path.join(dir, 'src/rssmention-ui.css'),
 ].map(f => fs.readFileSync(f, 'utf8')).join('\n');
 const { code } = await esbuild.transform(css, { loader: 'css', minify: !dev, target: ['chrome111', 'firefox113', 'safari16.2'] });
-fs.writeFileSync(path.join(out, 'feedboard-ui.css'), code);
+fs.writeFileSync(path.join(out, 'rssmention-ui.css'), code);
 
 for (const f of ['index.html', 'theme.css'])
     fs.copyFileSync(path.join(dir, 'src', f), path.join(out, f));
-fs.rmSync(path.join(out, 'feedboard-ui-config.json'), { force: true });
+fs.rmSync(path.join(out, 'rssmention-ui-config.json'), { force: true });
 
 // The themes: index.json lists those with a thumbnail.
-const themesOut = path.join(out, 'feedboard-themes');
+const themesOut = path.join(out, 'rssmention-themes');
 fs.rmSync(themesOut, { recursive: true, force: true });
 fs.mkdirSync(themesOut);
 const thumbs = path.join(dir, 'themes/thumbs');

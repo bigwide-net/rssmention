@@ -89,7 +89,7 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     const finishHappyServerInit = options.happyServer !== false ? initHappyServer(app, { vitals: {} }) : undefined;
 
     // The forum (config.forums): its description, the feeds of its groups, its home page and avatar, and
-    // with config.ui the web interface (feedboard-ui). Without it, / only says that feedboard runs.
+    // with config.ui the web interface (rssmention-ui). Without it, / only says that rssmention runs.
     app.get('/', wrapHandlerExpress(rootHandler));
     app.get(['/index.html', '/p/*splat'], wrapHandlerExpress(forumPageHandler));
     for (const asset of UI_ASSET_FILES)
@@ -164,12 +164,12 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
 }
 
 export function startController(config: Config) {
-    console.log('Starting feedboard');
+    console.log('Starting rssmention');
     setConfig(config);
     startStatusCleanup();
     startRerating();
     const app = createApp();
     app.listen(getConfig().port, '0.0.0.0', () => {
-        console.log(`feedboard running on http://localhost:${config.port}, public URL ${config.baseUrl}`);
+        console.log(`rssmention running on http://localhost:${config.port}, public URL ${config.baseUrl}`);
     });
 }

@@ -22,7 +22,7 @@ describe('forums', () => {
     let dir: string;
 
     beforeEach(() => {
-        dir = mkdtempSync(path.join(os.tmpdir(), 'feedboard-forum-'));
+        dir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-forum-'));
         writeFileSync(path.join(dir, 'avatar.PNG'), PNG);
         writeFileSync(path.join(dir, 'index.md'), '# Welcome\n\nHello **forum**.\n');
     });
@@ -43,7 +43,7 @@ describe('forums', () => {
         });
 
         it('reads the avatars and home pages relative to the config file', () => {
-            const file = path.join(dir, 'feedboard.json5');
+            const file = path.join(dir, 'rssmention.json5');
             writeFileSync(file, config([{ host: 'f.example', name: 'F', description: 'D', avatar: 'avatar.PNG', homepage: 'index.md', groups: ['c', 'a'] }]));
             const [forum] = loadConfig(file).forums;
             expect(forum).toMatchObject({ host: 'f.example', name: 'F', description: 'D', homepage: '# Welcome\n\nHello **forum**.\n', groups: ['c', 'a'] });
@@ -289,9 +289,9 @@ describe('forums', () => {
         beforeEach(() => {
             mkdirSync(path.join(dir, 'ui'));
             mkdirSync(path.join(dir, 'themes'));
-            writeFileSync(path.join(dir, 'ui/index.html'), '<!doctype html><meta name="generator" content="feedboard-ui">');
-            writeFileSync(path.join(dir, 'ui/feedboard-ui.js'), 'console.log(1)');
-            writeFileSync(path.join(dir, 'ui/feedboard-ui.css'), 'body{}');
+            writeFileSync(path.join(dir, 'ui/index.html'), '<!doctype html><meta name="generator" content="rssmention-ui">');
+            writeFileSync(path.join(dir, 'ui/rssmention-ui.js'), 'console.log(1)');
+            writeFileSync(path.join(dir, 'ui/rssmention-ui.css'), 'body{}');
             writeFileSync(path.join(dir, 'themes/paper.css'), ':root{--fb-bg:#fff}');
         });
 
@@ -314,32 +314,32 @@ describe('forums', () => {
 
         it('serves the page at /, /index.html and /p/*, on forum hosts only', async () => {
             setConfig(parse(FORUMS, { ui: 'ui' }));
-            for (const url of ['/', '/index.html', '/p/board/a/post/Ab3dE5gH1k', '/p/feedboard-ui-probe']) {
+            for (const url of ['/', '/index.html', '/p/board/a/post/Ab3dE5gH1k', '/p/rssmention-ui-probe']) {
                 const res = await get(url).expect(200);
                 expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
                 expect(res.headers['cache-control']).toBe('no-cache');
                 expect(res.headers['content-security-policy']).toBeUndefined();
-                expect(res.text).toMatch(/generator" content="feedboard-ui"/);
+                expect(res.text).toMatch(/generator" content="rssmention-ui"/);
             }
-            expect((await get('/', 'c.example').expect(200)).text).toBe('feedboard running');
+            expect((await get('/', 'c.example').expect(200)).text).toBe('rssmention running');
             await get('/p/board/a', 'c.example').expect(404);
         });
 
         it('serves the script, the styles, the forum\'s theme and the settings', async () => {
             setConfig(parse(FORUMS, { ui: 'ui' }));
-            expect((await get('/feedboard-ui.js').expect('Content-Type', 'text/javascript; charset=utf-8')).text).toBe('console.log(1)');
-            expect((await get('/feedboard-ui.css').expect('Content-Type', 'text/css; charset=utf-8')).text).toBe('body{}');
+            expect((await get('/rssmention-ui.js').expect('Content-Type', 'text/javascript; charset=utf-8')).text).toBe('console.log(1)');
+            expect((await get('/rssmention-ui.css').expect('Content-Type', 'text/css; charset=utf-8')).text).toBe('body{}');
             expect((await get('/theme.css').expect(200)).text).toBe(':root{--fb-bg:#fff}');
             expect((await get('/theme.css', 'b.example').expect(200)).text).toBe('');
-            expect((await get('/feedboard-ui-config.json').expect(200)).body).toEqual({ 'theme-selector': false });
+            expect((await get('/rssmention-ui-config.json').expect(200)).body).toEqual({ 'theme-selector': false });
         });
 
-        it('without ui: / says that feedboard runs, the rest is not there', async () => {
+        it('without ui: / says that rssmention runs, the rest is not there', async () => {
             setConfig(parse(FORUMS));
-            expect((await get('/').expect(200)).text).toBe('feedboard running');
+            expect((await get('/').expect(200)).text).toBe('rssmention running');
             await get('/index.html').expect(404);
             await get('/p/board/a').expect(404);
-            await get('/feedboard-ui.js').expect(404);
+            await get('/rssmention-ui.js').expect(404);
             await get('/theme.css').expect(404);
         });
     });

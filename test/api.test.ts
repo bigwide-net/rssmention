@@ -14,7 +14,7 @@ const G = 'https://rm.example/groups/twowaves';
 const ALICE = 'https://alice.example/feed.xml';
 const BOB = 'https://bob.example/feed.json';
 
-describe('feedboard API', () => {
+describe('rssmention API', () => {
     let cleanup: () => void;
     let app: ReturnType<typeof createApp>;
     let sources: Record<string, { status: number, body: string }>;
@@ -79,7 +79,7 @@ describe('feedboard API', () => {
     }
 
     const feed = async (path: string) => (await request(app).get(path)).body;
-    // The "In reply to …" line of a comment on a post without link (RFC-4: feedboard adds it).
+    // The "In reply to …" line of a comment on a post without link (RFC-4: rssmention adds it).
     const inReply = (post: string) =>
         `<p class="without-extension-source-inreplyto">In reply to <a href="${G}/archive/posts.000000.json#${post}">Two Waves RSS Discussion</a></p>`;
 

@@ -3,14 +3,14 @@ import { archivesOf, archiveUrl, boardLinks, boardNameOf, configOf, rssUrlOf } f
 const NS = 'https://bigwide.net/ns/';
 
 describe('boards', () => {
-    test('names from feedboard URLs, else the file', () => {
+    test('names from rssmention URLs, else the file', () => {
         expect(boardNameOf('https://fb.example/groups/twowaves/posts.json')).toBe('twowaves');
         expect(boardNameOf('https://blog.example/feed/photos.json')).toBe('photos');
         expect(boardNameOf('https://blog.example/news/feed.json')).toBe('news');
         expect(boardNameOf('https://blog.example/feed.json')).toBe('feed');
     });
 
-    test('the RSS version of feedboard posts feeds', () => {
+    test('the RSS version of rssmention posts feeds', () => {
         expect(rssUrlOf('https://fb.example/groups/twowaves/posts.json')).toBe('https://fb.example/groups/twowaves/posts.xml');
         expect(rssUrlOf('https://blog.example/feed.json')).toBeUndefined();
         expect(rssUrlOf('https://fb.example/groups/a/archive/posts.000001.json')).toBeUndefined();

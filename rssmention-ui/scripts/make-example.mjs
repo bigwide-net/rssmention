@@ -1,4 +1,4 @@
-// Writes an example forum into example/, as feedboard serves it: /.well-known/host-meta.json with three
+// Writes an example forum into example/, as rssmention serves it: /.well-known/host-meta.json with three
 // boards, the home page and a page, the avatar, and for each board its posts feed, RFC-13 archives and
 // the replies feeds of its posts and comments (with _source.comments, _submissions, _commenting, _reactions).
 // URLs use https://forum.example, which the dev server (scripts/serve.mjs) replaces with its origin.
@@ -25,7 +25,7 @@ const write = (file, content) => {
     fs.writeFileSync(p, typeof content == 'string' ? content : JSON.stringify(content, null, 1));
 };
 
-// Deterministic ids in feedboard's format (lib/ids.ts): 10 base62 characters, then -<5 base36> per level.
+// Deterministic ids in rssmention's format (lib/ids.ts): 10 base62 characters, then -<5 base36> per level.
 let seed = 42;
 const rand = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
 const chars = (alphabet, n) => Array.from({ length: n }, () => alphabet[rand(alphabet.length)]).join('');
@@ -161,7 +161,7 @@ function submissions(board) {
     };
 }
 
-/** The "In reply to …" line that feedboard starts comments with (RFC-1 fallback HTML, RFC-4). */
+/** The "In reply to …" line that rssmention starts comments with (RFC-1 fallback HTML, RFC-4). */
 const inReplyLine = (href, text) =>
     `<p class="without-extension-source-inreplyto">In reply to <a href="${escape(href).replace(/"/g, '&quot;')}">${escape(text)}</a></p>`;
 

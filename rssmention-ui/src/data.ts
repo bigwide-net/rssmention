@@ -1,11 +1,11 @@
 // Loads what the forum shows: /.well-known/host-meta.json of the forum's own origin (its properties,
-// boards and pages), the boards' JSON Feeds (on feedboard's host, read with CORS), the RFC-13 archives
-// on demand, and the optional /feedboard-ui-config.json.
+// boards and pages), the boards' JSON Feeds (on rssmention's host, read with CORS), the RFC-13 archives
+// on demand, and the optional /rssmention-ui-config.json.
 import { parseJsonFeed, str, type JsonFeed } from './jsonfeed';
 import { isName } from './router';
 
 const NS = 'https://bigwide.net/ns/';
-/** RFC-7: a feed of the site. On a feedboard forum, the posts feed of a group: a board. */
+/** RFC-7: a feed of the site. On a rssmention forum, the posts feed of a group: a board. */
 export const FEED_REL = NS + 'feed';
 /** RFC-15 pages: Markdown files shown as pages, in the order of the links. */
 export const PAGES_REL = NS + 'pages';
@@ -16,7 +16,7 @@ export const HIDDEN_PROP = NS + 'webpup-hidden';
 /** The forum's home page: shown above the boards on the start page, not as a page of its own. */
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
 
-/** The host-meta.json properties feedboard-ui uses (RFC-6, Site properties). */
+/** The host-meta.json properties rssmention-ui uses (RFC-6, Site properties). */
 export interface SiteProps {
     name?: string;
     title?: string;
@@ -29,7 +29,7 @@ export interface SiteProps {
     footer?: string;
 }
 
-/** feedboard-ui-config.json. embeds: 'on' shows embedded videos and posts at once, 'consent' after
+/** rssmention-ui-config.json. embeds: 'on' shows embedded videos and posts at once, 'consent' after
  *  the visitor allowed the service, 'off' never. themeSelector ("theme-selector"): the row of themes
  *  to try at the bottom of the page; on while there is no config file, so a new forum shows it. */
 export interface Config {
@@ -106,9 +106,9 @@ export async function getText(url: string, accept: string): Promise<string | und
         if (res.ok)
             return await res.text();
         if (res.status != 404 && res.status != 410)
-            console.warn(`feedboard-ui: ${url}: HTTP ${res.status}`);
+            console.warn(`rssmention-ui: ${url}: HTTP ${res.status}`);
     } catch (e) {
-        console.warn(`feedboard-ui: ${url}:`, e);
+        console.warn(`rssmention-ui: ${url}:`, e);
     }
     return undefined;
 }
@@ -156,7 +156,7 @@ export function configOf(text: string | undefined): Config {
     try {
         json = text != undefined ? JSON.parse(text) : undefined;
     } catch {
-        console.warn('feedboard-ui: feedboard-ui-config.json is not valid JSON');
+        console.warn('rssmention-ui: rssmention-ui-config.json is not valid JSON');
     }
     return {
         embeds: ['on', 'consent', 'off'].includes(json?.embeds) ? json.embeds : 'on',
@@ -174,7 +174,7 @@ function linkTitle(link: HostMetaLink, language?: string): string | undefined {
 export const slug = (s: string) =>
     s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/, '');
 
-/** A board's name in URLs: the group of a feedboard posts feed (/groups/<group>/posts.json), else the
+/** A board's name in URLs: the group of a rssmention posts feed (/groups/<group>/posts.json), else the
  *  feed's file or directory name. */
 export function boardNameOf(url: string): string {
     let path: string[];
@@ -190,7 +190,7 @@ export function boardNameOf(url: string): string {
     return slug(candidate) || 'board';
 }
 
-/** The RSS version of a board's JSON Feed: feedboard serves every posts feed in both formats
+/** The RSS version of a board's JSON Feed: rssmention serves every posts feed in both formats
  *  (/groups/<group>/posts.json and posts.xml). Undefined for other feeds. */
 export function rssUrlOf(url: string): string | undefined {
     try {
@@ -249,7 +249,7 @@ export function loadFeed(url: string): Promise<JsonFeed | undefined> {
         p = getText(url, FEED_ACCEPT).then(t => {
             const json = t ? parseJsonFeed(t) : undefined;
             if (t && !json)
-                console.warn(`feedboard-ui: ${url} is not a JSON Feed`);
+                console.warn(`rssmention-ui: ${url} is not a JSON Feed`);
             return json;
         });
         feedCache.set(url, p);
@@ -330,7 +330,7 @@ function parseJson<T>(text: string | undefined): T | undefined {
 export async function loadSite(origin = location.origin): Promise<Site> {
     const [hostMetaText, configText] = await Promise.all([
         getText(`${origin}/.well-known/host-meta.json`, 'application/json'),
-        getText(`${origin}/feedboard-ui-config.json`, 'application/json'),
+        getText(`${origin}/rssmention-ui-config.json`, 'application/json'),
     ]);
     const hostMeta = parseJson<HostMeta>(hostMetaText);
     const siteProps = propsOf(hostMeta, origin);
