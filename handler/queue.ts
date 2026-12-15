@@ -18,7 +18,6 @@ import { moderationNote } from '../lib/moderation';
 import { approveSubmission, dismissReview, rejectSubmission } from '../lib/processor';
 import { checkGuid, checkOptionalLine } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
-import { replyFallbackHtml } from '../lib/render';
 import { readQueue, SOURCE_ABOUT, StoredItem } from '../lib/storage';
 import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl } from '../lib/urls';
 import { getSpace } from './mention';
@@ -120,9 +119,7 @@ function queueItem(config: Config, space: SpaceConfig, item: StoredItem, dialogs
         id: item.id,
         ...(item.url ? { url: item.url } : {}),
         ...(item.title !== undefined ? { title: item.title } : {}),
-        // The "In reply to …" line for readers without inReplyTo (RFC-1 fallback HTML), as in the comment
-        // feeds. A new post in a group answers no one and gets none.
-        content_html: (internal.kind == 'post' ? '' : replyFallbackHtml(internal.target, feedTitle ?? internal.target)) + item.content_html + fallbackLine(origin, internal.source) + (note ? fallbackLine(note, reviewUrl) : '') + FALLBACK,
+        content_html: item.content_html + fallbackLine(origin, internal.source) + (note ? fallbackLine(note, reviewUrl) : '') + FALLBACK,
         date_published: internal.submittedAt,
         ...(item.authors ? { authors: item.authors } : {}),
         _source: {

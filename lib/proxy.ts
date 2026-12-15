@@ -9,8 +9,9 @@
  * - `reactions`, `shares`: each post's RFC-16 reaction counts and RFC-17 share count.
  *
  * With any of `comments`, `reactions` and `shares`, the feed also gets the RFC-4 submissions element (where
- * comments, reactions and mentions go), and in RSS a webmention link to the mention endpoint, if the feed takes
- * mentions and has no webmention link.
+ * comments, reactions and mentions go). If the feed takes mentions, it also gets the RFC-11 mention endpoint of its
+ * items (`_mentions`, in RSS `<atom:link rel="https://bigwide.net/ns/mention">`), and in RSS a webmention link to
+ * it, if the feed has no webmention link.
  *
  * Everything else stays as the source has it. What the proxy adds replaces elements of the same kind in the
  * source. RSS is rewritten as a tree that keeps text and attributes as they are written (entities, CDATA,
@@ -22,6 +23,7 @@ import { decodeEntities } from './content';
 import { HttpError } from './exceptions';
 import { ATOM_NS, RM_NS_URIS, SOURCE_NS_URIS } from './feed-parse';
 import { fetchFeed, FetchResult } from './fetch';
+import { MENTION_REL } from './notify';
 import { externalPostGuid } from './ids';
 import { orderedCounts } from './reactions';
 import { escapeXml, rssSubmissions, SOURCE_NS, submissionsJson } from './render';
@@ -30,10 +32,15 @@ import { readPostMeta, shareCount, SOURCE_ABOUT } from './storage';
 import { commentsFeedUrl, mentionUrl, proxyFeedUrl } from './urls';
 import { feedHub } from './websub';
 
-// The source can't be read, or is not a feed of its format.
 // Whether the proxy adds the submissions element: it tells readers where comments, reactions and mentions go.
 export const hasSubmissions = (add: ProxyAdditions) => add.comments || add.reactions || add.shares;
 
+// Whether the proxy declares the mention endpoint of the feed's items (RFC-11 "In the feed").
+const declaresMentions = (space: SpaceConfig) => space.acceptMentions && hasSubmissions(space.proxy!.add);
+
+export const MENTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md';
+
+// The source can't be read, or is not a feed of its format.
 export class ProxyError extends HttpError {
     constructor(message: string) {
         super('BadGateway', 502, message);
@@ -144,6 +151,7 @@ async function proxyJson(config: Config, space: SpaceConfig, body: string): Prom
         feed.hubs = [{ type: 'WebSub', url: hub }];
     }
     if (hasSubmissions(add)) feed._submissions = submissionsJson(config, space);
+    if (declaresMentions(space)) feed._mentions = { about: MENTIONS_ABOUT, url: mentionUrl(config, space) };
     const additions = await postAdditions(config, space, 'json', feed.items.map((item: any) => isObject(item) ? jsonGuid(item.id) : undefined));
     for (const item of feed.items) {
         const a = isObject(item) && additions.get(jsonGuid(item.id)!);
@@ -276,8 +284,13 @@ async function proxyRss(config: Config, space: SpaceConfig, body: string): Promi
         removeChildren(channel, n => isNamed(n, ns.prefixes(RM_NS_URIS), 'submissions'));
         const rm = ns.prefix([RSSMENTION_NS], 'rm');
         channelAdditions.push(rssSubmissions(config, space).replace(/<(\/?)rm:/g, `<$1${rm}:`));
-        if (space.acceptMentions && !kids(channel).some(n => atomLink(n, 'webmention')))
-            channelAdditions.push(xel(`${ns.prefix([ATOM_NS], 'atom')}:link`, undefined, { rel: 'webmention', href: mentionUrl(config, space) }));
+    }
+    if (declaresMentions(space)) {
+        removeChildren(channel, n => atomLink(n, MENTION_REL));
+        const atom = ns.prefix([ATOM_NS], 'atom');
+        channelAdditions.push(xel(`${atom}:link`, undefined, { rel: MENTION_REL, href: mentionUrl(config, space) }));
+        if (!kids(channel).some(n => atomLink(n, 'webmention')))
+            channelAdditions.push(xel(`${atom}:link`, undefined, { rel: 'webmention', href: mentionUrl(config, space) }));
     }
     insert(channel, channelAdditions.flatMap(fragment), items[0]);
 

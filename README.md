@@ -109,9 +109,13 @@ sending it to the other one is rejected with `400`.
 To use rssmention for the comments of a feed, the feed's publisher:
 
 1. copies the `submissions` element from `/comments/<feed>/submissions.(json|xml)` into the feed. Its
-   `url` is the comment endpoint. If the feed accepts mentions, it also adds
-   `<atom:link rel="webmention" href="https://rm.example/comments/<feed>/mention"/>` in RSS (or the
-   webmention link of its pages), so that generic webmention senders find the mention endpoint;
+   `url` is the comment endpoint. If the feed accepts mentions, it also declares the mention endpoint
+   of its posts ([RFC-11, In the feed](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md#in-the-feed)):
+   `"_mentions": { "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md", "url": "https://rm.example/comments/<feed>/mention" }`
+   in JSON Feed, `<atom:link rel="https://bigwide.net/ns/mention" href="https://rm.example/comments/<feed>/mention"/>`
+   in RSS, so that senders of shares and replies find it in the feed. In RSS it may also add
+   `<atom:link rel="webmention" href="https://rm.example/comments/<feed>/mention"/>` (or the webmention link
+   of its pages), so that generic webmention senders find it;
 2. links the replies of each post in `source:comments` (JSON: `_source.comments.feedUrl`) as
    `/comments/<feed>/post/<post guid>.(json|xml)`, with the guid percent-encoded. The URL can be built
    without asking rssmention; the feed is empty before the first reply;
@@ -172,8 +176,11 @@ source. The rest of the feed stays as it is written, in RSS down to entities and
   count (`_shares`, `<rm:shares>`), with `submissionRules.reactions` and `submissionRules.mentions`.
 
 With any of `comments`, `reactions` and `shares`, the feed also gets the `submissions` element, which tells
-readers where comments, reactions and mentions go. If the feed takes mentions, RSS also gets
-`<atom:link rel="webmention">` to the mention endpoint, unless the source has a webmention link already.
+readers where comments, reactions and mentions go. If the feed takes mentions, it also declares the mention
+endpoint of its posts (RFC-11 "In the feed"): `_mentions` in JSON Feed, `<atom:link rel="https://bigwide.net/ns/mention">`
+in RSS, replacing the source's. Senders that notify the author of a shared or answered post find it there, so the
+source's domain needs no `host-meta.json`. RSS also gets `<atom:link rel="webmention">` to the mention endpoint,
+unless the source has a webmention link already.
 
 A proxy reads its source for readers at most once a minute, and answers `502` if it can't be read or isn't a
 feed of its format. Its [hub](#websub) learns of changes in the feed from the publisher's call with
@@ -382,15 +389,8 @@ Domains that moderate nothing get `403`.
 
 Posts and comments never carry actions: `_actions` of submitted items is ignored, and elements with the
 class `without-extension-actions` (RFC-9's fallbacks) are removed from their HTML, with their content,
-without rejecting the submission. The same happens to the "In reply to …" line that replies carry for
-readers without `inReplyTo` (class `without-extension-source-inreplyto`, RFC-1 "Fallback HTML"), before
-the content and its length are checked: it is not part of what the author wrote, and `minLength` and
-`maxLength` don't count it. Clients don't send it with comments, but a post from its author's regular
-feed may carry it. Instead, rssmention adds the line itself when it serves a comment or mention (RFC-4
-"What is republished"): the comment feeds start each item's `content_html` (RSS: `description`) with
-it, built from the `inReplyTo` they write, with `feedTitle` as the link text (else the address) and the
-answered post's or comment's `url` as the link (else the address). `_source.markdown` gets none, and
-neither do posts. The moderation queue adds the same line to its entries, except new posts.
+without rejecting the submission. Comments and mentions are republished without any text about what
+they answer: `inReplyTo` alone says that.
 
 ## Mentions sent (RFC-11)
 
@@ -694,7 +694,7 @@ of text, and 3 `<p>` plus 1 per 200. With `urlAutoLinking`, bare URLs become lin
 so this also works when `allowLinks` is off.
 
 Length: `maxLength` counts the characters of the submitted Markdown, or of the HTML if there is no
-Markdown, without fallback HTML (`without-extension-actions`, `without-extension-source-inreplyto`). `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
+Markdown, without fallback HTML (`without-extension-actions`). `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
 so markup doesn't count. It counts grapheme clusters, so an emoji such as ❤️ is one character. A post that is only an image fails `minLength` unless it is set to 0.
 
 Characters: every string from the network is sanitized before use. Text (titles, author names,
@@ -791,14 +791,13 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
 
 A comment in `/groups/twowaves/comments/a8Kd03XpQz/comments.json` also has `_source.inReplyTo`, which
 points to its parent, with the feed that contains it and a title: the feed's title for a comment on a
-post, the parent's own title (if any) for a reply to a comment. Its `content_html` starts with the
-"In reply to …" line built from it (see [Moderation](#moderation)). It has no `title`, and `_commenting`
+post, the parent's own title (if any) for a reply to a comment. It has no `title`, and `_commenting`
 only if its author asked for `notifyReplies: false`:
 
 ```json
 {
   "id": "a8Kd03XpQz-k2m9x",
-  "content_html": "<p class=\"without-extension-source-inreplyto\">In reply to <a href=\"https://alice.example.com/2026/11/rss-social\">Two Waves RSS Discussion</a></p><p>Agreed, but discovery is hard.</p>",
+  "content_html": "<p>Agreed, but discovery is hard.</p>",
   "date_published": "2026-11-04T10:20:00.000Z",
   "authors": [{ "name": "Bob" }],
   "_source": {

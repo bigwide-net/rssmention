@@ -1,5 +1,5 @@
 // Copy to deploy.json5 (git-ignored) and run `bin/rssmention-control.sh install`.
-// Relative paths resolve against the repo root. Keep secret files out of git.
+// Relative paths resolve against the directory of this file. Keep secret files out of git.
 {
   // SSH connection to the server rssmention runs on. The user needs sudo there;
   // the service runs as this user.

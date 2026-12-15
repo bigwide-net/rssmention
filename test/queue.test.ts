@@ -281,8 +281,8 @@ describe('moderation queue', () => {
             ]);
             expect(item.content_html).toContain('class="without-extension-actions"');
             expect(item.content_html).not.toContain('sneaky');
-            // The submission's own "In reply to" line is dropped, and a new post in a group gets none (RFC-1).
-            expect(item.content_html).toMatch(/^<p>My first post<\/p><p class="without-extension-actions">/);
+            // A submitted "In reply to" line (the former RFC-1 fallback) is ordinary content, and nothing is added.
+            expect(item.content_html).toMatch(/^<p>In reply to <a href="[^"]+">Their fallback<\/a><\/p><p>My first post<\/p><p class="without-extension-actions">/);
         });
 
         it('requires an identity token', async () => {
@@ -466,10 +466,9 @@ describe('moderation queue', () => {
             await submit(`${BOB}#r1`, reply);
             const [item] = (await queue()).body.items;
             expect(item._actions.actions[0]).toEqual({ type: 'display', text: 'Reply from @bob.example. Auto-moderation: 10 % likely acceptable.', style: 'fine', group: 'about' });
-            // Comments start with the "In reply to" line. A reply to a comment: no feed title, so it shows the address
+            // A reply to a comment: no feed title. inReplyTo alone says what it answers: no "In reply to" line.
             expect(item._source.inReplyTo).toEqual({ value: reply });
-            expect(item.content_html).toMatch(/^<p class="without-extension-source-inreplyto">In reply to <a href="([^"]+)">\1<\/a><\/p>/);
-            expect(item.content_html).toContain(`<a href="${reply}">`);
+            expect(item.content_html).toMatch(/^<p>Comment r1<\/p>/);
         });
 
         it('can be listed, approved and rejected with the admin token', async () => {

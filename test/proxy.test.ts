@@ -197,8 +197,18 @@ describe('proxy', () => {
                 _shares: { count: 7 },
             });
             expect(feed._submissions.policies.mentions).toEqual({ url: `${N}/mention`, republish: 'link' });
+            expect(feed._mentions).toEqual({ about: 'https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md', url: `${N}/mention` });
             expect(feed.items[1]._commenting).toEqual({ notifyReplies: false });
             expect(feed.items[1]._shares).toBeUndefined();
+        });
+
+        it('declares the mention endpoint only if the feed takes mentions, replacing the source\'s', async () => {
+            sources[SRC_JSON].body = sourceJson({ _mentions: { url: 'https://old.example/mention' } });
+            expect(JSON.parse((await get('/proxy/news.json')).text)._mentions).toEqual({ url: 'https://old.example/mention' });
+            setup({ submissionRules: { mentions: true } });
+            expect(JSON.parse((await get('/proxy/news.json')).text)._mentions.url).toBe(`${N}/mention`);
+            setup({ submissionRules: { mentions: true }, add: { websub: false, comments: false, reactions: false, shares: false } });
+            expect(JSON.parse((await get('/proxy/news.json')).text)._mentions).toEqual({ url: 'https://old.example/mention' });
         });
 
         it('adds only what `add` enables', async () => {
@@ -256,7 +266,16 @@ describe('proxy', () => {
             expect(xml).toContain(`<r:url>${N}/comment</r:url>`);
             expect(xml).toContain(`<s:comments count="1" feedUrl="${N}/post/p-1.xml"/>`);
             expect(xml).toContain('<r:commenting><r:allowComments>false</r:allowComments></r:commenting>');
+            expect(xml).toContain(`<atom:link rel="https://bigwide.net/ns/mention" href="${N}/mention"/>`);
             expect(xml).toContain(`<atom:link rel="webmention" href="${N}/mention"/>`);
+        });
+
+        it('replaces the mention link of the feed', async () => {
+            sources[SRC_XML].body = sourceRss('<atom:link rel="https://bigwide.net/ns/mention" href="https://old.example/mention"/>');
+            setup({ submissionRules: { mentions: true } });
+            const xml = (await get('/proxy/news.xml')).text;
+            expect(xml).not.toContain('old.example');
+            expect(xml.match(/rel="https:\/\/bigwide.net\/ns\/mention"/g)).toHaveLength(1);
         });
 
         it('keeps a webmention link of the feed', async () => {
@@ -264,7 +283,8 @@ describe('proxy', () => {
             setup({ submissionRules: { mentions: true } });
             const xml = (await get('/proxy/news.xml')).text;
             expect(xml).toContain('href="https://webmention.example/news"');
-            expect(xml).not.toContain(`${N}/mention"/>`);
+            expect(xml).not.toContain(`rel="webmention" href="${N}/mention"`);
+            expect(xml).toContain(`<atom:link rel="https://bigwide.net/ns/mention" href="${N}/mention"/>`);
         });
     });
 

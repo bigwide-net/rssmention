@@ -159,9 +159,7 @@ TypeScript in `src/`, bundled with esbuild:
 
 - `router.ts`: the URL scheme (both styles), detecting the server's style, navigation without reload.
 - `data.ts`: `host-meta.json`, the boards, RFC-13 archives, pages, the config; the feed cache.
-- `jsonfeed.ts`: JSON Feed items with rssmention's extensions, as posts of postviewer; excerpts. Every view
-  shows an item in its thread, so bodies and excerpts lose the `without-extension-source-inreplyto`
-  fallback (RFC-8) first.
+- `jsonfeed.ts`: JSON Feed items with rssmention's extensions, as posts of postviewer; excerpts.
 - `view.ts`: header, navigation, start page, pages, footer; `board.ts`: the thread list and archive
   pages; `post.ts`: the post page; `comments.ts`: loading and rendering the comment tree;
   `reply.ts`: the Reply / New post panel (the recommended reader, the technical details); `reactions.ts`:

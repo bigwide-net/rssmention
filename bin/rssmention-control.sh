@@ -7,8 +7,8 @@
 #   logs      tail the remote service logs
 #
 # Deployment settings live in deploy.json5 at the repo root (copy deploy.example.json5;
-# RSSMENTION_DEPLOY_CONFIG overrides the path). Relative paths in it resolve
-# against the repo root.
+# RSSMENTION_DEPLOY_CONFIG overrides the path, e.g. a deploy.json5 kept elsewhere with
+# its config files). Relative paths in it resolve against its own directory.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +18,8 @@ CFG="${RSSMENTION_DEPLOY_CONFIG:-$APP_DIR/deploy.json5}"
 SERVICE=rssmention
 
 [ -f "$CFG" ] || { echo "Missing deploy config: $CFG (copy deploy.example.json5)" >&2; exit 1; }
+CFG="$(cd "$(dirname "$CFG")" && pwd)/$(basename "$CFG")"
+CFG_DIR="$(dirname "$CFG")"
 
 # Need json5 (a dependency) to read the JSON5 config.
 [ -d "$APP_DIR/node_modules" ] || (cd "$APP_DIR" && npm install)
@@ -26,8 +28,8 @@ cfg() {
   node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync('$CFG','utf8'));process.stdout.write(String(c['$1']??''))"
 }
 
-# Resolve a path from the config: relative paths are resolved against the repo root.
-resolve() { case "$1" in /*) echo "$1";; *) echo "$APP_DIR/$1";; esac; }
+# Resolve a path from the config: relative paths are resolved against the config's directory.
+resolve() { case "$1" in /*) echo "$1";; *) echo "$CFG_DIR/$1";; esac; }
 
 # Read a one-line secret from a local file named by config key $1 (empty if unset).
 secret() {

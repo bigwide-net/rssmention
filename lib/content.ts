@@ -227,15 +227,12 @@ function validateTokens(tokens: Token[], rules: SubmissionRules): Token[] | Cont
 }
 
 // Fallback HTML (RFC-8) that submissions may carry and that is removed before republishing.
-const DROPPED_FALLBACK_CLASSES = ['without-extension-actions', 'without-extension-source-inreplyto'];
+const DROPPED_FALLBACK_CLASSES = ['without-extension-actions'];
 
 /**
- * Removes the fallback HTML (RFC-8) of RFC-9 actions (class `without-extension-actions`) and of
- * inReplyTo (RFC-1, class `without-extension-source-inreplyto`) with its content.
+ * Removes the fallback HTML (RFC-8) of RFC-9 actions (class `without-extension-actions`) with its content.
  * Posts and comments carry no actions: whatever a submission says about actions would be misleading on
- * this site, so it is dropped silently. The "In reply to …" line is not part of what the author wrote:
- * it is removed before the content and its length are checked, and the comment feeds add their own
- * (render.ts, RFC-4 "What is republished").
+ * this site, so it is dropped silently.
  */
 function dropFallbacks(tokens: Token[]): Token[] {
     const out: Token[] = [];
@@ -367,7 +364,7 @@ export function processContent(input: ContentInput, rules: SubmissionRules, kind
         fail('too-long', `${kind} limit of ${rules.maxLength} characters exceeded: ${length} characters in ${kind.toLowerCase()}`);
     // maxLength counts the submitted form (RFC-5) without fallback HTML (RFC-4), so only HTML with a
     // fallback may be longer here, by a bounded amount.
-    const mayShrink = fromHtml && source.includes('without-extension-') && source.length <= rules.maxLength + MAX_FALLBACK_LENGTH;
+    const mayShrink = fromHtml && DROPPED_FALLBACK_CLASSES.some(c => source.includes(c)) && source.length <= rules.maxLength + MAX_FALLBACK_LENGTH;
     if (source.length > rules.maxLength && !mayShrink)
         return tooLong(source.length);
     const html = md !== undefined ? markdownToHtml(md) : fromHtml ? source : textToHtml(source);
