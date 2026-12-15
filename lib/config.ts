@@ -3,6 +3,7 @@ import path from 'path';
 import JSON5 from 'json5';
 import { domainToASCII } from 'url';
 import { MAX_REACTIONS, parseReactions } from './reactions';
+import { proxyUrl } from './urls';
 
 export type TitleRule = 'allowed' | 'required' | 'none';
 
@@ -69,7 +70,7 @@ export const MAX_DAILY_TOKENS = 10000;
 export const MAX_CRITERIA_LENGTH = 2000;
 
 // A target that receives submissions: a discussion group (config `groups`) or the comments of a feed
-// hosted elsewhere (config `feedComments`). Both share storage layout, processing and feeds.
+// hosted elsewhere (config `feedComments`, or `proxy` for a feed that rssmention serves with its comments added). Both share storage layout, processing and feeds.
 export interface SpaceConfig {
     type: 'group' | 'feed';
     id: string;
@@ -98,8 +99,10 @@ export interface SpaceConfig {
     // Targets are <feed URL>#<guid>.
     feeds?: string[];
     // feeds only: the token with which the feed's publisher notifies the feed's WebSub hub of changes
-    // (/comments/<feed>/websub/publish). Without, the feed has no hub.
+    // (/comments/<feed>/websub/publish). Without, the feed has no hub, or (a proxy) its source is polled.
     websubToken?: string;
+    // proxies only (config `proxy`): rssmention serves the feed itself, with its comments and hub added.
+    proxy?: ProxyConfig;
     moderation: ModerationConfig;
     // Hosts of the domains that may moderate the space (RFC-10 identity tokens), besides the global ones.
     moderators: string[];
@@ -107,6 +110,38 @@ export interface SpaceConfig {
     // the avatar of the group's forum.
     icon?: ImageFile;
 }
+
+export type ProxyFormat = 'json' | 'xml';
+
+/**
+ * A proxied feed (config `proxy`): rssmention fetches the feed from its `sources` and serves it at
+ * /proxy/<id>.(json|xml), in the source's format, with what `add` enables. Its `feeds` are the
+ * proxy URLs, then the source URLs.
+ */
+export interface ProxyConfig {
+    // the source URL of each format that is proxied (RSS: xml)
+    sources: Partial<Record<ProxyFormat, string>>;
+    // without websubToken: how often the source is fetched to notify the hub's subscribers of changes
+    pollMinutes?: number;
+    add: ProxyAdditions;
+}
+
+export interface ProxyAdditions {
+    // the hub (/comments/<id>/websub) and the proxy URL as the feed's self link, replacing the source's
+    websub: boolean;
+    // comments, reactions and shares each also add the submissions element (RFC-4) with the comment endpoint, and
+    // in RSS a webmention link to the mention endpoint if the feed takes mentions and has none
+    // each post's replies feed with its comment count (source:comments, _source.comments), and allowComments: false
+    // for posts that the admin closed
+    comments: boolean;
+    // each post's RFC-16 reaction counts, with submissionRules.reactions
+    reactions: boolean;
+    // each post's RFC-17 share count (its mentions), with submissionRules.mentions
+    shares: boolean;
+}
+
+export const DEFAULT_POLL_MINUTES = 5;
+export const MAX_POLL_MINUTES = 24 * 60;
 
 // A file of the config (an image, or the terms of service), read at startup.
 export interface ImageFile {
@@ -192,6 +227,7 @@ export interface Config {
     // Hosts of the domains that may moderate every group and feed (RFC-10 identity tokens).
     moderators: string[];
     groups: Record<string, SpaceConfig>;
+    // the entries of feedComments and of proxy (with `proxy`), which share the ids below /comments
     feedComments: Record<string, SpaceConfig>;
     // The forums, by the host they are served on (a request's host picks one, see handler/forum.ts).
     forums: ForumConfig[];
@@ -425,10 +461,10 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     };
 }
 
-function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
-    const where = `feedComments.${id}`;
-    checkId(where, id, 'feedComments');
-    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'feeds', 'websubToken'], baseDir);
+// What feedComments and proxy entries share: everything but the feed's URLs. `extraKeys` are the entry's own keys.
+function parseFeedSpace(where: string, id: string, raw: any, baseDir: string, extraKeys: string[]): SpaceConfig {
+    checkId(where, id, where.split('.')[0]);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'websubToken', ...extraKeys], baseDir);
     const websubToken = requireString(`${where}.websubToken`, raw.websubToken, true);
     if (websubToken !== undefined && websubToken.length < 12) throw new ConfigError(`${where}.websubToken must have at least 12 characters`);
     for (const key of Object.keys(rules))
@@ -461,8 +497,56 @@ function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
         posts: { ...GENERAL_DEFAULTS, ...general },
         comments: commentRules,
         ...reactions,
-        feeds: parseFeedUrls(`${where}.feeds`, raw.feeds),
         ...(websubToken ? { websubToken } : {}),
+    };
+}
+
+function parseFeedComments(id: string, raw: any, baseDir: string): SpaceConfig {
+    const where = `feedComments.${id}`;
+    return { ...parseFeedSpace(where, id, raw, baseDir, ['feeds']), feeds: parseFeedUrls(`${where}.feeds`, raw.feeds) };
+}
+
+// proxy.<id>.source: a feed URL (JSON Feed if its path ends with .json, else RSS), or {rss, json} with one or both.
+function parseProxySources(where: string, raw: any): Partial<Record<ProxyFormat, string>> {
+    if (typeof raw == 'string') {
+        const [url] = parseFeedUrls(where, [raw]);
+        return { [/\.json$/i.test(new URL(url).pathname) ? 'json' : 'xml']: url };
+    }
+    if (!isPlainObject(raw) || !Object.keys(raw).length)
+        throw new ConfigError(`${where} must be a feed URL or {rss, json} with the URL of each format`);
+    for (const key of Object.keys(raw))
+        if (key != 'rss' && key != 'json') throw new ConfigError(`${where}: unknown key ${key}, expected rss or json`);
+    const url = (key: string) => raw[key] === undefined ? {} : { [key == 'rss' ? 'xml' : key]: parseFeedUrls(`${where}.${key}`, [raw[key]])[0] };
+    return { ...url('rss'), ...url('json') };
+}
+
+const PROXY_ADDITIONS: (keyof ProxyAdditions)[] = ['websub', 'comments', 'reactions', 'shares'];
+
+function parseProxy(id: string, raw: any, baseDir: string, baseUrl: string): SpaceConfig {
+    const where = `proxy.${id}`;
+    const space = parseFeedSpace(where, id, raw, baseDir, ['source', 'pollMinutes', 'add']);
+    const sources = parseProxySources(`${where}.source`, raw.source);
+    const addRaw = raw.add ?? {};
+    if (!isPlainObject(addRaw)) throw new ConfigError(`${where}.add must be an object`);
+    const add = {} as ProxyAdditions;
+    for (const key of Object.keys(addRaw))
+        if (!PROXY_ADDITIONS.includes(key as keyof ProxyAdditions)) throw new ConfigError(`${where}.add: unknown key ${key}`);
+    for (const key of PROXY_ADDITIONS) {
+        add[key] = addRaw[key] ?? true;
+        if (typeof add[key] != 'boolean') throw new ConfigError(`${where}.add.${key} must be a boolean`);
+    }
+    if (!add.websub && (space.websubToken || raw.pollMinutes !== undefined))
+        throw new ConfigError(`${where}: websubToken and pollMinutes need the hub (add.websub)`);
+    if (space.websubToken && raw.pollMinutes !== undefined)
+        throw new ConfigError(`${where}: pollMinutes is only for proxies without websubToken, whose source is polled`);
+    const poll = raw.pollMinutes ?? DEFAULT_POLL_MINUTES;
+    if (!Number.isInteger(poll) || poll < 1 || poll > MAX_POLL_MINUTES)
+        throw new ConfigError(`${where}.pollMinutes must be a whole number of minutes from 1 to ${MAX_POLL_MINUTES}`);
+    const formats = (['xml', 'json'] as const).filter(f => sources[f]);
+    return {
+        ...space,
+        feeds: [...formats.map(f => proxyUrl(baseUrl, id, f)), ...formats.map(f => sources[f]!)],
+        proxy: { sources, ...(add.websub && !space.websubToken ? { pollMinutes: poll } : {}), add },
     };
 }
 
@@ -478,7 +562,7 @@ function withTemplate(template: any, entry: any): any {
 }
 
 /**
- * A section of groups or feedComments. Its entry `default` is not a space but a template for all others:
+ * A section of groups, feedComments or proxy. Its entry `default` is not a space but a template for all others:
  * each entry is merged on top of it.
  */
 function parseSection(raw: any, name: string, parse: (id: string, raw: any) => SpaceConfig): Record<string, SpaceConfig> {
@@ -664,8 +748,12 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
         throw new ConfigError('baseUrl must be a http(s) URL');
     const groups = parseSection(raw.groups, 'groups', (id, entry) => parseGroup(id, entry, baseDir));
     const feedComments = parseSection(raw.feedComments, 'feedComments', (id, entry) => parseFeedComments(id, entry, baseDir));
+    const proxies = parseSection(raw.proxy, 'proxy', (id, entry) => parseProxy(id, entry, baseDir, baseUrl.replace(/\/+$/, '')));
+    for (const id of Object.keys(proxies))
+        if (Object.hasOwn(feedComments, id)) throw new ConfigError(`proxy.${id}: feedComments has an entry ${id} already; they share the ids below /comments`);
+    Object.assign(feedComments, proxies);
     if (!Object.keys(groups).length && !Object.keys(feedComments).length)
-        throw new ConfigError('At least one group or feedComments entry must be configured');
+        throw new ConfigError('At least one group, feedComments or proxy entry must be configured');
     if (raw.sendMentions !== undefined && typeof raw.sendMentions != 'boolean')
         throw new ConfigError('sendMentions must be a boolean');
     return {

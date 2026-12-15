@@ -45,6 +45,13 @@ export function archiveTemplate(config: Config, space: SpaceConfig, format: Feed
 // The RFC-13 number of the archive file group-published-<n>.json, which counts from 1.
 export const archiveNumber = (n: number) => n - 1;
 
+// A proxy: the feed as rssmention serves it, with its comments added.
+export const proxyFeedUrl = (config: Config, space: SpaceConfig, format: FeedFormat) => proxyUrl(config.baseUrl, space.id, format);
+export const proxyUrl = (baseUrl: string, id: string, format: FeedFormat) => `${baseUrl}/proxy/${id}.${format}`;
+
+// The URLs at which a feed space's feed is published, and fetched: for a proxy, its sources.
+export const sourceFeeds = (space: SpaceConfig): string[] => space.proxy ? Object.values(space.proxy.sources) as string[] : space.feeds!;
+
 // A guid in a URL fragment or path segment: encoded as little as possible, so that URLs stay readable.
 export const encodeGuid = (guid: string) => encodeURI(guid).replace(/#/g, '%23');
 const encodeGuidSegment = (guid: string) => encodeURI(guid).replace(/[#?/]/g, c => encodeURIComponent(c));
@@ -190,7 +197,7 @@ function parseFeedTarget(config: Config, space: SpaceConfig, url: URL): Target {
         return feedPostTarget(space, url);
     const prefix = new URL(spaceBaseUrl(config, space) + '/');
     const own = url.origin == prefix.origin && url.pathname.startsWith(prefix.pathname);
-    if (!own && space.feeds!.some(f => new URL(f).origin == url.origin))
+    if (!own && sourceFeeds(space).some(f => new URL(f).origin == url.origin))
         return feedPostTarget(space, url, feed.href);
     if (!own || url.search)
         throw new InvalidRequestError(`target must be a post of ${space.feeds![0]} or a comment in one of its replies feeds`);

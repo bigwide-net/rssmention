@@ -7,6 +7,9 @@
  * - /comments/<feed>/websub for the feeds of a feedComments entry with a `websubToken`, which are published
  *   elsewhere and name the hub themselves. Their publisher calls /comments/<feed>/websub/publish with the
  *   token after a change; the hub then fetches the feed from its configured URL and distributes it.
+ * - /comments/<feed>/websub for the proxy URLs of a proxy (lib/proxy.ts), which name the hub. The hub learns
+ *   of changes from the publisher's call with its `websubToken`, or, without, by fetching the source every
+ *   `pollMinutes`; and from new comments, reactions and mentions, whose counts the proxied feed shows.
  * - Subscribing: the hub checks the request, answers `202`, and verifies the intent after the response with
  *   the GET of WebSub ("Verifying intent"). Leases are at most 10 days.
  * - Distribution: each subscriber gets the feed in a POST, signed with X-Hub-Signature if it gave a secret
@@ -25,7 +28,7 @@ import { HttpError } from './exceptions';
 import { fetchFeed, httpRequest } from './fetch';
 import { log as rootLog } from './log';
 import { readJson, withGroupLock, writeJson } from './storage';
-import { postsFeedUrl, spaceBaseUrl } from './urls';
+import { postsFeedUrl, proxyFeedUrl, spaceBaseUrl } from './urls';
 
 export const HUB_PATH = '/websub';
 // Subscriptions per callback host and feed.
@@ -64,9 +67,14 @@ export const groupsHub = (config: Config): Hub => ({
     topics: Object.values(config.groups).flatMap(g => (['json', 'xml'] as const).map(f => postsFeedUrl(config, g, f))),
 });
 
-// The hub of the feeds of a feedComments entry, if it has a websubToken.
-export const feedHub = (config: Config, space: SpaceConfig): Hub | undefined =>
-    space.type == 'feed' && space.websubToken ? { url: spaceBaseUrl(config, space) + HUB_PATH, topics: space.feeds! } : undefined;
+// The hub of a feed space: of the feeds of a feedComments entry if it has a websubToken, of the proxy URLs of a
+// proxy if it adds the hub (add.websub).
+export function feedHub(config: Config, space: SpaceConfig): Hub | undefined {
+    if (space.type != 'feed') return undefined;
+    const url = spaceBaseUrl(config, space) + HUB_PATH, proxy = space.proxy;
+    if (proxy) return proxy.add.websub ? { url, topics: (['xml', 'json'] as const).filter(f => proxy.sources[f]).map(f => proxyFeedUrl(config, space, f)) } : undefined;
+    return space.websubToken ? { url, topics: space.feeds! } : undefined;
+}
 
 // The Link header of a topic: the hub and the topic itself (WebSub "Discovery").
 export const hubLinks = (hub: string, topic: string) => `<${hub}>; rel="hub", <${topic}>; rel="self"`;

@@ -114,4 +114,23 @@
             moderators: ["tim.example.com"],
         },
     },
+
+    proxy: { // feeds that rssmention serves itself at /proxy/<id>.(json|xml), with their comments and WebSub hub added
+        // default: { ... }, // a template for all proxies, as for feedComments
+        news: { // the proxy id: the feed is /proxy/news.xml, its comment endpoints are below /comments/news/ (so no feedComments entry may be called news)
+            // Every key of a feedComments entry works here too, and no feedComments entry is needed for the proxy:
+            name: "News",
+            adminToken: "change-me-to-a-third-long-random-token",
+            socialSpec: "news.example.com",
+            moderators: ["news.example.com"],
+            moderation: { mode: "manual" }, // e.g., to review every comment; see feedComments and groups
+            // submissionRules, tos, topic, ...: as for feedComments
+            // Proxy only:
+            source: { rss: "https://news.example.com/rss.xml", json: "https://news.example.com/feed.json" }, // or one URL (.json: JSON Feed)
+            // websubToken: "another-long-random-token", // optional: the publisher calls /comments/news/websub/publish with it after
+            //                                           // changes. Without, rssmention polls the source every pollMinutes
+            // pollMinutes: 5, // without websubToken: how often the source is fetched to notify the hub's subscribers (1 to 1440)
+            // add: { websub: true, comments: true, reactions: true, shares: true }, // what the proxy adds (default: all); comments, reactions or shares also add the submissions element
+        },
+    },
 }

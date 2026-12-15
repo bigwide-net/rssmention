@@ -123,6 +123,63 @@ rssmention republishes comments in full (`republish: "full"`) and mentions as a 
 in the mentions policy). RFC-4 also defines `summary` (an abstract with a link) and `no` (submissions go
 to the owner only), but rssmention doesn't implement them.
 
+### Proxies
+
+A feed whose publisher can't add the `submissions` element, the replies links or a WebSub hub, e.g. because a
+CMS writes it, can get them from a proxy: rssmention fetches the feed and serves it with its comments and hub
+added. Readers subscribe to the proxy, `/proxy/<id>.(json|xml)`, instead of the original feed.
+
+To move the readers of an existing feed to the proxy, make the feed's public URL redirect permanently (`301`
+or `308`) to the proxy URL, and serve the original at another URL that is only the proxy's `source`. Readers
+then update their subscription, and the proxy doesn't fetch its own redirect.
+
+```json5
+proxy: {
+    news: {
+        name: "News",
+        adminToken: "…",
+        // moderation: { mode: "manual" },  // as for feedComments, see below
+        // moderators: ["news.example"],
+        source: { rss: "https://news.example/rss.xml", json: "https://news.example/feed.json" }, // or one URL
+        // websubToken: "…",  // the publisher calls /comments/news/websub/publish after changes; else:
+        // pollMinutes: 5,    // the source is polled every 5 minutes
+        // add: { websub: true, comments: true, reactions: true, shares: true },
+    },
+},
+```
+
+A proxy entry takes every key of a `feedComments` entry (`name`, `adminToken`, `submissionRules`,
+`moderation`, `moderators`, `tos`, `socialSpec`, …) and is configured completely in `proxy`: it needs no
+`feedComments` entry of its own, and the `default` of `proxy` is its template. Instead of `feeds`, it has
+`source`: a feed URL (JSON Feed if its path ends with `.json`, else RSS), or `{rss, json}` with the URL of
+each format. Each source is served at `/proxy/<id>.xml` (RSS) or `/proxy/<id>.json`, in its own format.
+
+The proxy's comments work like those of any `feedComments` feed, with the same endpoints below
+`/comments/<id>` (comment and mention endpoints, replies feeds, moderation queue, hub, admin). So a proxy id
+can't also be a `feedComments` id.
+The proxy URLs are the feed's URLs: replies target `<proxy URL>#<post guid>`, and their `inReplyTo` names
+them. Replies to the source URLs, and to its archives, are accepted too. rssmention checks posts at the source.
+
+The proxy changes only what `add` enables (all by default), and replaces elements of the same kind in the
+source. The rest of the feed stays as it is written, in RSS down to entities and CDATA:
+
+- `websub`: the hub `/comments/<id>/websub` and the proxy URL as the feed's self link, replacing the source's
+  (JSON Feed `hubs` and `feed_url`, RSS `<atom:link rel="hub">` and `rel="self"`, the `Link` header). Without
+  it, or while the hubs are off (`websub: false`), the source's stay.
+- `comments`: each post's replies feed with its comment count, `_source.comments` (`feedUrl`, `count`, `total`)
+  and `<source:comments count feedUrl>`, and `allowComments: false` for posts that the admin closed.
+- `reactions` and `shares`: each post's [reaction](#reactions) counts (`_reactions`, `<rm:reaction>`) and share
+  count (`_shares`, `<rm:shares>`), with `submissionRules.reactions` and `submissionRules.mentions`.
+
+With any of `comments`, `reactions` and `shares`, the feed also gets the `submissions` element, which tells
+readers where comments, reactions and mentions go. If the feed takes mentions, RSS also gets
+`<atom:link rel="webmention">` to the mention endpoint, unless the source has a webmention link already.
+
+A proxy reads its source for readers at most once a minute, and answers `502` if it can't be read or isn't a
+feed of its format. Its [hub](#websub) learns of changes in the feed from the publisher's call with
+`websubToken`, or, without, by fetching the source every `pollMinutes` (default 5) while the feed has
+subscribers. A new comment, reaction or mention changes the counts, and so the proxy's feed too.
+
 ### Reactions
 
 Groups and feeds can take emoji reactions to posts and comments
@@ -381,6 +438,11 @@ and comments at once instead of polling. It has a hub for the groups, and one fo
   ```sh
   curl -X POST -H "Authorization: Bearer $TOKEN" https://rm.example/comments/tim/websub/publish
   ```
+- **[Proxies](#proxies)**: `<baseUrl>/comments/<id>/websub`, unless `add: { websub: false }`. Its topics are the
+  proxy URLs, which name the hub. With a `websubToken`, the publisher calls `/comments/<id>/websub/publish` as
+  above; `hub.url` may name a proxy URL or its source. Without, the hub fetches the source every `pollMinutes`
+  (default 5) while the feed has subscribers. It also sends the feed after a comment, reaction or mention
+  changed its counts. The hub makes the feed from its source, fetched anew.
 - **Subscribing**: a form-encoded `POST` to the hub with `hub.mode` (`subscribe` or `unsubscribe`),
   `hub.topic`, `hub.callback`, and optionally `hub.lease_seconds` and `hub.secret`. The hub answers `202`
   and then verifies the intent at the callback, which must echo `hub.challenge`. Leases are from one hour
@@ -424,8 +486,11 @@ Feed comments, below `/comments/<feed>`:
 | `GET /comment/<comment>.(json\|xml)` | direct replies to a comment |
 | `POST /comment` | webmention endpoint for comments (`source`, `target`; form-encoded or JSON) |
 | `POST /mention` | webmention endpoint for mentions, if the feed accepts them |
-| `POST /websub` | the feed's [WebSub hub](#websub), if the entry has a `websubToken` |
+| `POST /websub` | the feed's [WebSub hub](#websub), if the entry has a `websubToken`, or is a proxy with the hub |
 | `POST /websub/publish` | the publisher says that the feed changed (`Authorization: Bearer <websubToken>`, optional `hub.url`) |
+
+[Proxies](#proxies) have these endpoints too, and serve their feed at `GET /proxy/<id>.(json|xml)`: the feed of
+that format, with its comments and hub added.
 
 Both:
 

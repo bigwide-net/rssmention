@@ -9,12 +9,12 @@ import { log as rootLog, LogContext } from './lib/log';
 import { Config, getConfig, setConfig } from './lib/config';
 import { startStatusCleanup } from './lib/status';
 import { commentHandler, mentionHandler, startRerating, statusHandler } from './handler/mention';
-import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, feedPostRepliesHandler, postsFeedHandler, submissionsHandler } from './handler/feeds';
+import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, feedPostRepliesHandler, postsFeedHandler, proxyFeedHandler, submissionsHandler } from './handler/feeds';
 import {
     approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
 } from './handler/admin';
 import { forumAboutHandler, forumHomepageHandler, forumIconHandler, forumPageHandler, groupIconHandler, tosHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
-import { hubGetHandler, hubHandler, hubPublishHandler } from './handler/websub';
+import { hubGetHandler, hubHandler, hubPublishHandler, startProxyPolling } from './handler/websub';
 import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
 function convertHeaders(headers: QueryString.ParsedQs | Record<string, any>): Record<string, string> {
@@ -132,7 +132,11 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.put('/groups/:group/admin/posts/:guid/commenting', wrapHandlerExpress(setCommentingHandler));
     app.get('/groups/:group/admin/:log', wrapHandlerExpress(listLogHandler));
 
-    // Comments (and mentions) for feeds hosted elsewhere
+    // Proxied feeds, with their comments and hub added; the rest of a proxy is below /comments/:feed
+    app.get('/proxy/:feed.json', wrapHandlerExpress(proxyFeedHandler('json')));
+    app.get('/proxy/:feed.xml', wrapHandlerExpress(proxyFeedHandler('xml')));
+
+    // Comments (and mentions) for feeds hosted elsewhere, and proxies
     app.get('/comments/:feed/post/:file', wrapHandlerExpress(feedPostRepliesHandler));
     app.get('/comments/:feed/comment/:file', wrapHandlerExpress(feedCommentRepliesHandler));
     app.get('/comments/:feed/tos.:ext', wrapHandlerExpress(tosHandler));
@@ -154,7 +158,7 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/comments/:feed/admin/posts/:guid', wrapHandlerExpress(getFeedPostHandler));
     app.put('/comments/:feed/admin/posts/:guid/commenting', wrapHandlerExpress(setCommentingHandler));
     app.get('/comments/:feed/admin/:log', wrapHandlerExpress(listLogHandler));
-    // The WebSub hub of the feed, if it has a websubToken
+    // The WebSub hub of the feed, if it has a websubToken, or is a proxy with add.websub
     app.post('/comments/:feed/websub', wrapHandlerExpress(hubHandler));
     app.get('/comments/:feed/websub', wrapHandlerExpress(hubGetHandler));
     app.post('/comments/:feed/websub/publish', wrapHandlerExpress(hubPublishHandler));
@@ -168,6 +172,7 @@ export function startController(config: Config) {
     setConfig(config);
     startStatusCleanup();
     startRerating();
+    startProxyPolling();
     const app = createApp();
     app.listen(getConfig().port, '0.0.0.0', () => {
         console.log(`rssmention running on http://localhost:${config.port}, public URL ${config.baseUrl}`);

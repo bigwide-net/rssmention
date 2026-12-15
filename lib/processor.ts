@@ -18,7 +18,7 @@ import {
     SOURCE_ABOUT, StoredItem, updateComment, updateMention, updatePublishedPost, withGroupLock, writePostMeta,
     SHARE_LIMIT,
 } from './storage';
-import { encodeGuid, itemUrl, normalizeFeedRef } from './urls';
+import { encodeGuid, itemUrl, normalizeFeedRef, sourceFeeds } from './urls';
 
 // A submitted item's pubDate is republished if it is at most this far from the submission time.
 export const PUBDATE_TOLERANCE_MS = 30 * 60 * 1000;
@@ -246,7 +246,7 @@ function mentionModerationText(item: StoredItem, src: SourceItem): string {
  */
 export async function checkFeedPost(space: SpaceConfig, externalGuid: string): Promise<{ item: SourceItem, feed: SourceFeed } | { failure: Failure }> {
     let lastProblem = 'The feed could not be read';
-    for (const feedUrl of space.feeds ?? []) {
+    for (const feedUrl of sourceFeeds(space)) {
         let feed;
         try {
             const res = await processorDeps.fetchFeed(feedUrl);

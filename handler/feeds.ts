@@ -8,7 +8,8 @@ import { FeedView, ItemView, renderJson, renderRss, renderSubmissionsXml, submis
 import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, checkExternalGuid, checkFeedFile, checkPostGuid } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, shareCount, StoredItem } from '../lib/storage';
-import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, parentRef, postsFeedUrl } from '../lib/urls';
+import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, mentionUrl, parentRef, postsFeedUrl, proxyFeedUrl } from '../lib/urls';
+import { hasSubmissions, proxiedFeed, proxyHub } from '../lib/proxy';
 import { orderedCounts } from '../lib/reactions';
 import { hubLinks, hubUrl } from '../lib/websub';
 import { getSpace } from './mention';
@@ -201,6 +202,26 @@ export async function feedCommentRepliesHandler(_log: LogContext, event: Incomin
     const meta = await readPostMeta(space.path, postGuid);
     if (!meta) throw new NotFoundError('Unknown comment');
     return repliesFeed(event, format, space, postGuid, guid, meta, 'comments', meta.external);
+}
+
+/**
+ * GET /proxy/:feed.(json|xml): the feed of a proxy, fetched from its source of that format, with its
+ * comments and hub added (lib/proxy.ts). 502 if the source can't be read.
+ */
+export function proxyFeedHandler(format: FeedFormat) {
+    return async (_log: LogContext, event: IncomingHttpRequest) => {
+        const config = getConfig();
+        const space = getFeedSpace(event);
+        if (!space.proxy?.sources[format]) throw new NotFoundError(`This feed has no proxied ${format == 'json' ? 'JSON Feed' : 'RSS feed'}`);
+        const body = await proxiedFeed(config, space, format);
+        const hub = proxyHub(config, space);
+        const links = [
+            ...(space.acceptMentions && hasSubmissions(space.proxy.add) ? [`<${mentionUrl(config, space)}>; rel="webmention"`] : []),
+            ...(hub ? [hubLinks(hub, proxyFeedUrl(config, space, format))] : []),
+        ];
+        if (links.length) event.responseHeaders = { ...event.responseHeaders, Link: links.join(', ') };
+        return new RawResponse(body, CONTENT_TYPES[format]);
+    };
 }
 
 // GET /groups/:group/submissions.(json|xml) and /comments/:feed/submissions.(json|xml): the submissions

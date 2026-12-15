@@ -216,7 +216,7 @@ function rssItem(view: ItemView): string {
 const rssReactions = (counts: Record<string, number> | undefined) =>
     Object.entries(counts ?? {}).map(([emoji, count]) => el('rm:reaction', undefined, { emoji, count }));
 
-function rssSubmissions(config: Config, space: SpaceConfig, posts = true): string {
+export function rssSubmissions(config: Config, space: SpaceConfig, posts = true): string {
     const policy = (type: string, rules: Record<string, string | number | boolean>) => el('rm:policies', undefined, { type, ...rules });
     return ['<rm:submissions>',
         '  ' + el('rm:url', commentUrl(config, space)),
