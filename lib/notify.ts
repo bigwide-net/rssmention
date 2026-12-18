@@ -1,20 +1,22 @@
 // RFC-11 mentions for republished posts and comments: rssmention publishes them, so it notifies the
-// people they answer (reply mentions to the author of the answered item, unless it has notifyReplies:
+// people they share, quote or link (RFC-17 cards, sent to the mention endpoint of the shared item's feed or of
+// its author), answer (reply mentions to the author of the answered item, unless it has notifyReplies:
 // false) and name (@host handles in the text). Endpoints are found in the domain's host-meta.json.
 // Sending never delays publishing. Each account is notified at most once per item: failed deliveries
 // are not retried, and edits and deletes notify no one again, so they can't be used to send repeatedly.
 import { domainToASCII } from 'url';
 import { getConfig, SpaceConfig } from './config';
-import { decodeEntities } from './content';
+import { decodeEntities, SharingCard, sharingCards } from './content';
+import { MENTION_REL, parseFeed, SourceFeed } from './feed-parse';
 import { FetchError, httpRequest } from './fetch';
 import { parentGuidOf, postGuidOf } from './ids';
 import { log as rootLog } from './log';
-import { checkFeedPost, publishedItemUrl } from './processor';
+import { checkFeedPost, processorDeps, publishedItemUrl } from './processor';
 import { time } from './server-common';
 import { findComment, findPublishedPost, readPostMeta, SentMention, StoredItem, updateComment, updatePublishedPost, withGroupLock } from './storage';
 import { parentRef } from './urls';
 
-export const MENTION_REL = 'https://bigwide.net/ns/mention';
+export { MENTION_REL };
 // RFC-11: senders should notify at most 20 accounts per post.
 export const MAX_MENTIONED_ACCOUNTS = 20;
 export const MAX_HOST_META_BYTES = 64 * 1024;
@@ -77,17 +79,57 @@ async function answeredAuthor(space: SpaceConfig, parentGuid: string): Promise<{
     return { host: accountHost(account), notify: found.item.notifyReplies !== false };
 }
 
+// The id in an item address (feed URL + # + id), decoded (RFC-17).
+function itemIdOf(address: string): string | undefined {
+    const i = address.indexOf('#');
+    try {
+        return i < 0 ? undefined : decodeURIComponent(address.substring(i + 1)) || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /**
- * The mentions a published post or comment needs: a reply mention to the author of the item it answers,
- * and a mention by name for every handle in its text. Never its own author; each domain once, the
- * reply mention first; at most MAX_MENTIONED_ACCOUNTS.
+ * The recipient of the notification for a card (RFC-17, "Notifying the author", the RFC-11 way): the mention
+ * endpoint of the shared item's feed, else the mention endpoint of the author's domain, with the author's
+ * account from the card's data-socialspec, else the item's own, else the feed's if the feed has no submissions.
+ * The target is the card's item address; cards without one notify no one (rssmention sends no classic webmentions).
+ */
+async function cardRecipient(card: SharingCard): Promise<SentMention | undefined> {
+    const target = card.feedHref;
+    if (!target) return undefined;
+    let feed: SourceFeed | undefined;
+    try {
+        const res = await processorDeps.fetchFeed(target.replace(/#.*$/, ''));
+        if (res.status >= 200 && res.status < 300) feed = parseFeed(res.body);
+    } catch (err: any) {
+        log.info('Could not read the feed of {0}: {1}', target, err.message);
+    }
+    const id = itemIdOf(target);
+    const item = id ? feed?.items.find(i => i.guid == id) : undefined;
+    const host = accountHost(card.socialSpec) ?? accountHost(item?.ownSocialSpec ?? (feed && !feed.submissions ? feed.socialSpec : undefined));
+    const endpoint = httpsEndpoint(feed?.mentionEndpoint);
+    if (endpoint) return { host: host ?? new URL(target).hostname.toLowerCase(), target, endpoint };
+    return host ? { host, target } : undefined;
+}
+
+/**
+ * The mentions a published post or comment needs: one for the post of every share, quote and link card (RFC-17),
+ * a reply mention to the author of the item it answers, and a mention by name for every handle in its text. Never
+ * its own author; each domain once, in this order (RFC-17: a share or quote, else a link, else a reply or a
+ * mention by name); at most MAX_MENTIONED_ACCOUNTS.
  */
 export async function recipientsFor(space: SpaceConfig, item: StoredItem): Promise<SentMention[]> {
     const self = accountHost(item._source?.accounts?.socialspec);
     const result: SentMention[] = [];
-    const add = (host: string, target: string) => {
-        if (host != self && !result.some(r => r.host == host)) result.push({ host, target });
+    const addMention = (mention: SentMention) => {
+        if (mention.host != self && !result.some(r => r.host == mention.host)) result.push(mention);
     };
+    const add = (host: string, target: string) => addMention({ host, target });
+    const cards = sharingCards(item.content_html ?? '').filter(c => c.feedHref).slice(0, MAX_MENTIONED_ACCOUNTS);
+    const byKind = [...cards.filter(c => c.kind != 'link'), ...cards.filter(c => c.kind == 'link')];
+    for (const recipient of await Promise.all(byKind.map(cardRecipient)))
+        if (recipient) addMention(recipient);
     const parent = parentGuidOf(item.id);
     if (parent) {
         const answered = await answeredAuthor(space, parent);
@@ -116,17 +158,21 @@ function maxAgeMs(cacheControl: string | undefined): number | undefined {
     return m ? Number(m[1]) * 1000 : undefined;
 }
 
-// The first link with the RFC-11 relation in the JSON form of host-meta, if it is an absolute https URL.
-export function mentionEndpointOf(hostMeta: any): string | undefined {
-    const links = Array.isArray(hostMeta?.links) ? hostMeta.links : [];
-    const link = links.find((l: any) => l && typeof l == 'object' && l.rel == MENTION_REL);
-    if (typeof link?.href != 'string') return undefined;
+// An endpoint URL, if it is an absolute https URL without credentials.
+function httpsEndpoint(href: unknown): string | undefined {
+    if (typeof href != 'string') return undefined;
     try {
-        const url = new URL(link.href);
+        const url = new URL(href);
         return url.protocol == 'https:' && !url.username && !url.password ? url.href : undefined;
     } catch {
         return undefined;
     }
+}
+
+// The first link with the RFC-11 relation in the JSON form of host-meta, if it is an absolute https URL.
+export function mentionEndpointOf(hostMeta: any): string | undefined {
+    const links = Array.isArray(hostMeta?.links) ? hostMeta.links : [];
+    return httpsEndpoint(links.find((l: any) => l && typeof l == 'object' && l.rel == MENTION_REL)?.href);
 }
 
 /**
@@ -195,7 +241,7 @@ export async function whenNotified(): Promise<void> {
 
 // Sends one mention, once: failures are logged, not retried.
 async function deliver(source: string, mention: SentMention): Promise<void> {
-    const endpoint = await notifyDeps.discover(mention.host);
+    const endpoint = mention.endpoint ?? await notifyDeps.discover(mention.host);
     if (!endpoint) return;
     const status = await notifyDeps.post(endpoint, source, mention.target);
     if (status >= 200 && status < 300) log.info('Sent mention of {0} to {1}', source, mention.host);

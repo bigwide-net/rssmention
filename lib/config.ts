@@ -21,6 +21,8 @@ export interface SubmissionRules {
     allowTables: boolean;
     allowLists: boolean;
     allowHeadlines: boolean;
+    // RFC-17 sharing cards (share, quote and link cards of other posts), with their own elements.
+    allowCards: boolean;
     requireSocialSpec: boolean;
     title: TitleRule;
     allowEdit: boolean;
@@ -250,6 +252,7 @@ const GENERAL_DEFAULTS: SubmissionRules = {
     allowTables: false,
     allowLists: true,
     allowHeadlines: false,
+    allowCards: false,
     requireSocialSpec: false,
     title: 'allowed',
     allowEdit: false,
@@ -260,7 +263,7 @@ const COMMENT_DEFAULTS = { commentLimit: 1000, maxDepth: 5 };
 const FEED_COMMENT_DEFAULTS: Partial<CommentRules> = { ...COMMENT_DEFAULTS, title: 'none', requireSocialSpec: true };
 
 const BOOLEAN_RULES = ['urlAutoLinking', 'allowStyle', 'allowLinks', 'allowCode', 'allowQuote', 'allowImages', 'allowTables',
-    'allowLists', 'allowHeadlines', 'requireSocialSpec', 'allowEdit', 'allowDelete', 'restricted'];
+    'allowLists', 'allowHeadlines', 'allowCards', 'requireSocialSpec', 'allowEdit', 'allowDelete', 'restricted'];
 const NUMBER_RULES = ['minLength', 'maxLength', 'commentLimit', 'maxDepth'];
 
 export class ConfigError extends Error {}

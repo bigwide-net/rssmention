@@ -33,6 +33,8 @@ export type LogKind = 'failed' | 'published';
 export interface SentMention {
     host: string;
     target: string;
+    // the endpoint to send to, if not the one in the host's host-meta.json (RFC-17: the mention endpoint of a shared item's feed)
+    endpoint?: string;
 }
 
 export interface ItemInternal {

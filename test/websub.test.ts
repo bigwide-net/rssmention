@@ -261,8 +261,14 @@ describe('WebSub hub', () => {
 
         it('checks the limit again after verification', async () => {
             setup({ websub: { maxSubscribers: 1 } });
+            // hold the verifications until both requests were accepted
+            let release!: () => void;
+            const gate = new Promise<void>(resolve => release = resolve);
+            const request = websubDeps.request;
+            websubDeps.request = async (url, options) => (await gate, request(url, options));
             expect((await subscribe('https://a.example/cb')).status).toBe(202);
             expect((await subscribe('https://b.example/cb')).status).toBe(202);
+            release();
             await websubIdle();
             expect(await subscriptions()).toHaveLength(1);
         });

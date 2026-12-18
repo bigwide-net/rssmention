@@ -394,18 +394,26 @@ they answer: `inReplyTo` alone says that.
 
 ## Mentions sent (RFC-11)
 
-rssmention publishes the posts and comments it republishes, so it notifies the people they answer or
-name, with an [RFC-11](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md) webmention to the
+rssmention publishes the posts and comments it republishes, so it notifies the people they share, quote,
+link, answer or name, with an [RFC-11](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md) webmention to the
 endpoint that their domain names in `https://<host>/.well-known/host-meta.json` (link relation
 `https://bigwide.net/ns/mention`). The authors of submissions don't send them.
 
+- **Cards** ([RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md#notifying-the-author),
+  with `allowCards`): the author of the post of every share, quote and link card with an item address
+  (`data-feed-href` of its `u-url` link) gets a mention with that address as `target`. rssmention reads the
+  item's feed: if it declares a mention endpoint (`_mentions`, or `atom:link rel="https://bigwide.net/ns/mention"`
+  in RSS), the mention goes there. Otherwise it goes to the endpoint of the author's domain: the card's
+  `data-socialspec`, else the item's own account, else the feed's if the feed has no `submissions`. Cards
+  without an item address notify no one: rssmention sends no classic webmentions to pages.
 - **Replies**: the author of the answered post or comment, i.e. its socialspec account, gets a reply
   mention with the answered item as `target`, unless that item has `notifyReplies: false`. For a post of
   a feed hosted elsewhere, that is the post's own account; if it has none, the feed's account, or, since a
   feed that uses rssmention announces `submissions`, the `socialSpec` of its `feedComments` entry.
 - **Handles**: every `@host` handle in the title or text gets a mention by name, with `https://<host>/` as
   `target`. Text in `code` and `pre` doesn't count, nor do e-mail and fediverse addresses.
-- Never the item's own author, each domain once, and at most 20 per item. The `source` is the
+- Never the item's own author, each domain once, and at most 20 per item. A domain that is shared or quoted
+  and also answered or named gets one mention: a share or quote, else a link, else a reply, else a mention by name. The `source` is the
   republished item: its feed's JSON URL plus `#guid`, for a group post its archive plus `#guid`.
 - Each account is notified at most once per item, so that rssmention can't be used to send mentions
   repeatedly. An edit (also by the admin) notifies only accounts the item hasn't notified before, and the
@@ -686,6 +694,7 @@ rules:
 | `allowTables` | `table`, `thead`, `tbody`, `tr`, `td`, `th` (nesting is checked) |
 | `allowLists` | `ul`, `ol`, `li` (nesting is checked) |
 | `allowHeadlines` | `h1`–`h6` |
+| `allowCards` | [RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md#comments-and-group-posts) sharing cards, see below (off by default) |
 
 Any other element causes a rejection. All attributes except `a@href`, `img@src` and `img@alt` are
 removed. URLs must be absolute http(s) and at most 512 characters, and link text at most 120 characters.
@@ -693,8 +702,24 @@ Runs of more than two `<br>` are cut to two. A submission is allowed 3 `<br>` pl
 of text, and 3 `<p>` plus 1 per 200. With `urlAutoLinking`, bare URLs become links after validation,
 so this also works when `allowLinks` is off.
 
+**Sharing cards** (`allowCards`): posts and comments may share, quote and link other posts with
+[RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md) cards: a
+`blockquote class="sharing-card h-cite"` (plus `u-repost-of` for a share or `u-quotation-of` for a quote) at
+the top level of the content, in the patterns of RFC-17. Inside a card, its own elements are allowed, whatever
+the other rules say: `p` (class `p-summary`), `div` (class `e-content`, the quoted text of a quote card), `a`
+(`href`, `data-feed-href`, `data-socialspec`; classes `u-url`, `p-name`, `p-publication`, `p-author`, `h-card`),
+`span` (`p-publication`, `p-author`, `data-socialspec`), `time` (`dt-published`, `datetime`), `img` (`u-photo`,
+`src`, `alt`, `width`, `height`) and `strong`, and the blockquote's `cite`. The quoted text may contain `p`,
+`br` and the elements of the rules that are on. Cards are checked strictly: a card needs a `u-url` link, a quote
+card its quoted text; a class that isn't listed, a `data-feed-href` that isn't https, a `datetime` that isn't a
+date, a `data-socialspec` that isn't an account, a card inside an element or inside another card, and any
+other element reject the submission. Other attributes are removed. Link texts in cards may have 300
+characters; bare URLs in cards are not auto-linked; a card's paragraphs don't count for the `<br>` and `<p>`
+limits. Without `allowCards`, a submission with a card is rejected. Comment Markdown has no cards: clients send
+cards as HTML, without `markdown`. Feeds announce the rule in their policies like the others (`allowCards`).
+
 Length: `maxLength` counts the characters of the submitted Markdown, or of the HTML if there is no
-Markdown, without fallback HTML (`without-extension-actions`). `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
+Markdown, without fallback HTML (`without-extension-actions`), and counts cards with their visible text only. `minLength` (default 10) counts the visible text after rendering, with whitespace collapsed,
 so markup doesn't count. It counts grapheme clusters, so an emoji such as ❤️ is one character. A post that is only an image fails `minLength` unless it is set to 0.
 
 Characters: every string from the network is sanitized before use. Text (titles, author names,

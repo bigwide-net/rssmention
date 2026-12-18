@@ -9,6 +9,8 @@ export const CONTENT_NS = 'http://purl.org/rss/1.0/modules/content/';
 export const DC_NS = 'http://purl.org/dc/elements/1.1/';
 export const ATOM_NS = 'http://www.w3.org/2005/Atom';
 export const RM_NS_URIS = ['https://rssmention.bigwide.net/', 'http://rssmention.bigwide.net/'];
+// RFC-11: the relation of a mention endpoint, in host-meta.json and in RSS feeds.
+export const MENTION_REL = 'https://bigwide.net/ns/mention';
 
 export interface SourceItem {
     guid: string;
@@ -37,6 +39,8 @@ export interface SourceFeed {
     socialSpec?: string;
     // true if the feed announces RFC-4 submissions
     submissions: boolean;
+    // the feed's RFC-11 mention endpoint: JSON _mentions.url, RSS <atom:link rel="https://bigwide.net/ns/mention">
+    mentionEndpoint?: string;
     // in an archive, the URL of the feed file: RFC-13 _archive.updates_url, RFC 5005 <atom:link rel="current">
     updatesUrl?: string;
 }
@@ -154,11 +158,13 @@ function parseRss(xml: string): SourceFeed {
     const link = (rel: string) => line(links.find(l => l && typeof l == 'object' && String(l['@_rel'] ?? '').toLowerCase() == rel && typeof l['@_href'] == 'string')?.['@_href']);
     const next = link('next') ?? link('prev-archive');
     const updatesUrl = link('current');
+    const mentionEndpoint = link(MENTION_REL);
     return {
         format: 'rss', title: line(text(channel.title)), items, ...(next ? { next } : {}),
         ...(channelAccount ? { socialSpec: channelAccount } : {}),
         submissions: get(channel, RM_NS_URIS, 'submissions') !== undefined,
         ...(updatesUrl ? { updatesUrl } : {}),
+        ...(mentionEndpoint ? { mentionEndpoint } : {}),
     };
 }
 
@@ -225,11 +231,13 @@ function parseJson(body: string): SourceFeed {
     const urlField = (value: any) => typeof value == 'string' ? line(value) : undefined;
     const next = urlField(feed.next_url) ?? urlField(archive.archive_url);
     const updatesUrl = urlField(archive.updates_url);
+    const mentionEndpoint = feed._mentions && typeof feed._mentions == 'object' ? urlField(feed._mentions.url) : undefined;
     return {
         format: 'json', title: line(jsonString(feed.title)), items, ...(next ? { next } : {}),
         ...(feedAccount ? { socialSpec: feedAccount } : {}),
         submissions: !!feed._submissions && typeof feed._submissions == 'object',
         ...(updatesUrl ? { updatesUrl } : {}),
+        ...(mentionEndpoint ? { mentionEndpoint } : {}),
     };
 }
 

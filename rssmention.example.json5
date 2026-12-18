@@ -39,6 +39,7 @@
                     allowTables: false,
                     allowLists: false,
                     allowHeadlines: false,
+                    allowCards: false, // RFC-17 share, quote and link cards of other posts (default false)
                     requireSocialSpec: true, // the socialspec account must have the host name of the source feed
                     title: 'allowed', // allowed | required | none
                     allowEdit: false, // re-sending a webmention updates the item

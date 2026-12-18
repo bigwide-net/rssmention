@@ -129,6 +129,45 @@ describe('sending RFC-11 mentions', () => {
         return guid;
     }
 
+    describe('for sharing cards (RFC-17)', () => {
+        const DANA = 'https://dana.example/feed.json';
+        const ITEM = `${DANA}#d%201`;
+        const card = (kind: string, feedHref?: string, account = '') =>
+            `<blockquote class="sharing-card h-cite${kind}"><p>${account ? `<span class="p-author" data-socialspec="${account}">Dana</span>` : ''}</p>` +
+            `<p><strong><a class="u-url p-name" href="https://dana.example/d1"${feedHref ? ` data-feed-href="${feedHref}"` : ''}>Dana's post</a></strong></p></blockquote>`;
+        const danaFeed = (extra: string) =>
+            `{"version":"https://jsonfeed.org/version/1.1","title":"Dana",${extra}"items":[{"id":"d 1","url":"https://dana.example/d1","content_text":"Hi",` +
+            `"_source":{"accounts":{"socialspec":"@dana.example"}}}]}`;
+
+        beforeEach(() => setup({ submissionRules: { posts: { allowCards: true } } }));
+
+        it('notifies the mention endpoint of the shared item\'s feed, with the item address as target', async () => {
+            sources[DANA] = { status: 200, body: danaFeed('"_mentions":{"url":"https://in.dana.example/m"},') };
+            const post = await publishPost({ markdown: undefined, html: `${card(' u-repost-of', ITEM)}<p>Read this, @dana.example!</p>` });
+            // One notification per account: the share, not the mention by name.
+            expect(sent).toEqual([{ endpoint: 'https://in.dana.example/m', source: `${G}/archive/posts.000000.json#${post}`, target: ITEM }]);
+            expect((await findPublishedPost('groups/twowaves', post))?._rssmention.mentioned)
+                .toEqual([{ host: 'dana.example', target: ITEM, endpoint: 'https://in.dana.example/m' }]);
+        });
+
+        it('notifies the item\'s author without a feed endpoint', async () => {
+            endpoints['dana.example'] = endpoint('dana.example');
+            sources[DANA] = { status: 200, body: danaFeed('') };
+            await publishPost({ markdown: undefined, html: `${card('', ITEM)}<p>A link.</p>` });
+            expect(sent.map(s => [s.endpoint, s.target])).toEqual([[endpoint('dana.example'), ITEM]]);
+        });
+
+        it('notifies the card\'s account first, also when the feed can\'t be read', async () => {
+            await publishPost({ markdown: undefined, html: `${card(' u-quotation-of', ITEM, '@carol.example').replace('<p>', '<div class="e-content"><p>Quoted</p></div><p>')}<p>So true.</p>` });
+            expect(sent.map(s => [s.endpoint, s.target])).toEqual([[endpoint('carol.example'), ITEM]]);
+        });
+
+        it('notifies no one for cards without an item address', async () => {
+            await publishPost({ markdown: undefined, html: `${card(' u-repost-of', undefined, '@carol.example')}<p>Read this.</p>` });
+            expect(sent).toEqual([]);
+        });
+    });
+
     describe('in groups', () => {
         it('sends a reply mention to the author of the answered post', async () => {
             const post = await publishPost();
