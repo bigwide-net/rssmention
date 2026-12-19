@@ -69,6 +69,18 @@ describe('rendering', () => {
         permalink: id => `/p/board/g/post/P000000001#${id}`,
     });
 
+    test('bare URLs in Markdown are links only where the rules auto-link URLs', async () => {
+        const item = {id: 'P000000001-aaaaa', content_html: '<p>see https://spam.example/</p>', date_published: '2026-01-01T00:00:00Z', authors: [{name: 'A'}],
+            _source: {markdown: 'see https://spam.example/ and [this](https://ok.example/)'}};
+        mockFetch({[`${F}/comments.json`]: {version: 'https://jsonfeed.org/version/1.1', items: [item]}});
+        const links = (c: ThreadContext) => [...commentTree(tree, c).querySelectorAll('.fb-comment-body a')].map(a => a.getAttribute('href'));
+        const tree = (await loadTree(`${F}/comments.json`))!;
+        const rules = (urlAutoLinking?: boolean) => ({...ctx(), submissions: {url: 'https://fb.example/groups/g/comment', policies: {comments: {urlAutoLinking}}}});
+        expect(links(rules())).toEqual(['https://ok.example/']);
+        expect(links(rules(true))).toEqual(['https://spam.example/', 'https://ok.example/']);
+        expect(links({...ctx(), submissions: undefined})).toEqual(['https://spam.example/', 'https://ok.example/']);
+    });
+
     test('nested lists, Markdown bodies, Reply up to maxDepth', async () => {
         mockFetch(feeds(TREE));
         const el = commentTree((await loadTree(`${F}/comments.json`))!, ctx());

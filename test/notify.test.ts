@@ -162,6 +162,14 @@ describe('sending RFC-11 mentions', () => {
             expect(sent.map(s => [s.endpoint, s.target])).toEqual([[endpoint('carol.example'), ITEM]]);
         });
 
+        it('takes only strict host names as accounts from the shared feed', async () => {
+            sources[DANA] = { status: 200, body: danaFeed('').replace('"@dana.example"', '"@victim.example:8443/x?"') };
+            const asked: string[] = [], discover = notifyDeps.discover;
+            notifyDeps.discover = async host => (asked.push(host), discover(host));
+            await publishPost({ markdown: undefined, html: `${card(' u-repost-of', ITEM)}<p>Read this.</p>` });
+            expect([sent, asked]).toEqual([[], []]);
+        });
+
         it('notifies no one for cards without an item address', async () => {
             await publishPost({ markdown: undefined, html: `${card(' u-repost-of', undefined, '@carol.example')}<p>Read this.</p>` });
             expect(sent).toEqual([]);

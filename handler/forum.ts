@@ -25,6 +25,8 @@ const POSTING_VIA_PROP = NS + 'posting-via';
 
 // The files change only with the config, i.e. on a restart.
 const CACHE_CONTROL = 'public, max-age=300';
+// The answers depend on the host they were asked for: a shared cache must not give one host's to another.
+const VARY = 'Host, X-Forwarded-Host';
 
 const first = (value: string | undefined) => value?.split(',')[0].trim() || undefined;
 
@@ -71,7 +73,7 @@ function getForum(event: IncomingHttpRequest): { forum: ForumConfig, origin: str
 function setFileHeaders(event: IncomingHttpRequest) {
     event.responseHeaders = {
         ...event.responseHeaders,
-        'Cache-Control': CACHE_CONTROL,
+        'Cache-Control': CACHE_CONTROL, Vary: VARY,
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': 'sandbox',
     };
@@ -110,7 +112,7 @@ export function hostMeta(forum: ForumConfig, origin: string) {
 export async function hostMetaHandler(_log: LogContext, event: IncomingHttpRequest) {
     const { forum, origin } = getForum(event);
     const body = hostMeta(forum, origin);
-    event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': CACHE_CONTROL };
+    event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': CACHE_CONTROL, Vary: VARY };
     return body;
 }
 
@@ -187,6 +189,6 @@ export const UI_ASSET_FILES = Object.keys(UI_ASSETS);
 export const forumUiAssetHandler = (file: string) => async (_log: LogContext, event: IncomingHttpRequest) => {
     const { ui, forum } = getUi(event);
     const asset = UI_ASSETS[file];
-    event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': CACHE_CONTROL, 'X-Content-Type-Options': 'nosniff' };
+    event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': CACHE_CONTROL, Vary: VARY, 'X-Content-Type-Options': 'nosniff' };
     return new RawResponse(asset.body(ui, forum), asset.type);
 };

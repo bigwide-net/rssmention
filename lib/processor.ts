@@ -344,7 +344,8 @@ function boundFailedItem(item: StoredItem, failure: Failure): StoredItem {
 }
 
 async function recordFailure(space: SpaceConfig, item: StoredItem, fullFailure: Failure): Promise<void> {
-    const failure = { code: fullFailure.code, text: truncate(fullFailure.text, MAX_FAILURE_TEXT_LENGTH) };
+    // The text may quote what the source sent (e.g. a JSON parser's message): a clean single line on the public status page.
+    const failure = { code: fullFailure.code, text: cleanLine(fullFailure.text, MAX_FAILURE_TEXT_LENGTH) };
     setStatus(space.path, item.id, { status: 'failure', ...failure });
     const failed = { ...boundFailedItem(item, failure), _rssmention: { ...item._rssmention, failure } };
     await withGroupLock(space.path, async () => {

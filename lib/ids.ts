@@ -8,6 +8,8 @@ const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const BASE36 = '0123456789abcdefghijklmnopqrstuvwxyz';
 export const POST_GUID_LENGTH = 10;
 export const SEGMENT_LENGTH = 5;
+/** The deepest nesting a guid can have (and maxDepth be configured to): its file names stay far below 255 bytes. */
+export const MAX_DEPTH = 32;
 
 const POST_GUID_RE = /^[0-9A-Za-z]{10}$/;
 const SEGMENT_RE = /^[0-9a-z]{5}$/;
@@ -42,7 +44,7 @@ export function newCommentGuid(parentGuid: string): string {
 export function isValidGuid(guid: string): boolean {
     if (typeof guid != 'string') return false;
     const [post, ...segments] = guid.split('-');
-    return POST_GUID_RE.test(post) && segments.every(s => SEGMENT_RE.test(s));
+    return segments.length <= MAX_DEPTH && POST_GUID_RE.test(post) && segments.every(s => SEGMENT_RE.test(s));
 }
 
 export function isPostGuid(guid: string): boolean {

@@ -64,6 +64,8 @@ export interface Policies {
     allowEdit?: boolean;
     allowDelete?: boolean;
     requireSocialSpec?: boolean;
+    /** RFC-5: whether bare URLs in the text become links. */
+    urlAutoLinking?: boolean;
 }
 
 /** RFC-4 _submissions: where and how to post. */

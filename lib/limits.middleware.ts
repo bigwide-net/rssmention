@@ -1,3 +1,4 @@
+import { isIP } from 'net';
 // Copied from t-lib-backend/server/limits.middleware.ts (mono repo). Keep in sync.
 import { Request, Response, NextFunction, RequestHandler } from 'express';
 
@@ -81,13 +82,15 @@ function updateIntervalTracker(tracker: IntervalTracker, now: number, intervalDu
  * client, so the first entries are client-controllable) and finally the socket.
  */
 export function getClientIp(req: Request): string {
+    // Only IP addresses count: anything else in these headers is ignored, so they can't fill the tracking map with junk.
     const cfIp = req.headers['cf-connecting-ip'];
-    if (typeof cfIp === 'string' && cfIp) return cfIp.trim();
+    if (typeof cfIp === 'string' && isIP(cfIp.trim())) return cfIp.trim();
 
     const forwarded = req.headers['x-forwarded-for'];
     if (forwarded) {
         const ips = (typeof forwarded === 'string' ? forwarded : forwarded[0]).split(',');
-        return ips[ips.length - 1].trim();
+        const last = ips[ips.length - 1].trim();
+        if (isIP(last)) return last;
     }
     return req.ip || req.socket.remoteAddress || 'unknown';
 }

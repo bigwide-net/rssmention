@@ -54,7 +54,7 @@
                 comments: { // special rules for comments, overrides general
                     title: 'none',
                     commentLimit: 1000, // max comments per post, all levels (default 1000)
-                    maxDepth: 5, // max nesting level
+                    maxDepth: 5, // max nesting level (at most 32)
                 },
                 reactions: "👍❤️😂", // optional: RFC-16 emoji reactions to posts and comments, at most 20. Raises minLength of comments to 2
             },

@@ -452,7 +452,7 @@ and comments at once instead of polling. It has a hub for the groups, and one fo
   (default 5) while the feed has subscribers. It also sends the feed after a comment, reaction or mention
   changed its counts. The hub makes the feed from its source, fetched anew.
 - **Subscribing**: a form-encoded `POST` to the hub with `hub.mode` (`subscribe` or `unsubscribe`),
-  `hub.topic`, `hub.callback`, and optionally `hub.lease_seconds` and `hub.secret`. The hub answers `202`
+  `hub.topic`, `hub.callback`, and optionally `hub.lease_seconds` and `hub.secret` (printable ASCII, under 200 bytes). The hub answers `202`
   and then verifies the intent at the callback, which must echo `hub.challenge`. Leases are from one hour
   to 10 days, 10 days by default. Callbacks must be http(s) URLs of another host, reached only at public
   addresses.

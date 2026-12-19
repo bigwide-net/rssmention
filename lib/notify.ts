@@ -57,8 +57,11 @@ export function findHandles(title: string | undefined, html: string): string[] {
 }
 
 // The host of a socialspec account (@host), lower-case.
+// The host of a socialspec account, if it is a strict DNS host name of at most 253 characters (no port, path or other
+// characters): it becomes the URL of the host-meta.json that is fetched, and is stored.
 function accountHost(account: string | undefined): string | undefined {
-    return account?.trim().replace(/^@/, '').toLowerCase() || undefined;
+    const host = account?.trim().replace(/^@/, '').toLowerCase();
+    return host && host.length <= 253 && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host) ? host : undefined;
 }
 
 // ---- recipients ----

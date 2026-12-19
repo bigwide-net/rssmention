@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import JSON5 from 'json5';
 import { domainToASCII } from 'url';
+import { MAX_DEPTH } from './ids';
 import { MAX_REACTIONS, parseReactions } from './reactions';
 import { proxyUrl } from './urls';
 
@@ -277,6 +278,7 @@ function checkRules(where: string, rules: any): Partial<CommentRules> {
             if (typeof value != 'boolean') throw new ConfigError(`${where}.${key} must be a boolean`);
         } else if (NUMBER_RULES.includes(key)) {
             if (typeof value != 'number' || !Number.isInteger(value) || value < 0) throw new ConfigError(`${where}.${key} must be a non-negative integer`);
+            if (key == 'maxDepth' && value > MAX_DEPTH) throw new ConfigError(`${where}.maxDepth may be at most ${MAX_DEPTH}`);
         } else if (key == 'title') {
             if (!['allowed', 'required', 'none'].includes(value as string)) throw new ConfigError(`${where}.title must be allowed, required or none`);
         } else

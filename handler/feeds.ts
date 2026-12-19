@@ -21,10 +21,14 @@ export const CONTENT_TYPES: Record<FeedFormat, string> = {
 
 export const renderFeed = (format: FeedFormat, feed: FeedView) => format == 'json' ? renderJson(getConfig(), feed) : renderRss(getConfig(), feed);
 
+// Feeds are data: a browser that opens one (RSS is rendered as an XML document) must not run what is in it, e.g. a
+// script element in a proxied source.
+const FEED_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'" };
+
 function respond(event: IncomingHttpRequest, format: FeedFormat, feed: FeedView): RawResponse {
     const config = getConfig();
     const links = [`<${commentUrl(config, feed.space)}>; rel="webmention"`, ...(feed.hub ? [hubLinks(feed.hub, feed.url(format))] : [])];
-    event.responseHeaders = { ...event.responseHeaders, Link: links.join(', ') };
+    event.responseHeaders = { ...event.responseHeaders, ...FEED_HEADERS, Link: links.join(', ') };
     return new RawResponse(renderFeed(format, feed), CONTENT_TYPES[format]);
 }
 
@@ -216,7 +220,7 @@ export function proxyFeedHandler(format: FeedFormat) {
             ...(space.acceptMentions && hasSubmissions(space.proxy.add) ? [`<${mentionUrl(config, space)}>; rel="webmention"`] : []),
             ...(hub ? [hubLinks(hub, proxyFeedUrl(config, space, format))] : []),
         ];
-        if (links.length) event.responseHeaders = { ...event.responseHeaders, Link: links.join(', ') };
+        event.responseHeaders = { ...event.responseHeaders, ...FEED_HEADERS, ...links.length ? { Link: links.join(', ') } : {} };
         return new RawResponse(body, CONTENT_TYPES[format]);
     };
 }

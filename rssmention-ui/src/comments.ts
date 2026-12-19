@@ -105,11 +105,14 @@ const textAsHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 const repliesLabel = (n: number) => n == 1 ? '1 reply' : `${n.toLocaleString()} replies`;
 
-/** The comment's body: its Markdown, else its HTML, both rendered as DOM only (untrusted). */
-function commentBody(item: JsonFeedItem, base: string): HTMLElement {
+/**
+ * The comment's body: its Markdown, else its HTML, both rendered as DOM only (untrusted). Bare URLs in the Markdown
+ * become links only if `linkify`: the server checked the Markdown without (RFC-5 urlAutoLinking).
+ */
+function commentBody(item: JsonFeedItem, base: string, linkify: boolean): HTMLElement {
     const markdown = str(item._source?.markdown);
     const html = str(item.content_html) ?? (str(item.content_text) && textAsHtml(item.content_text!.trim()));
-    const body = newHtml('div', {class: 'fb-comment-body commentBody'}, markdown ? renderMarkdown(markdown, base) : html ? renderSimpleHtml(html, base) : []);
+    const body = newHtml('div', {class: 'fb-comment-body commentBody'}, markdown ? renderMarkdown(markdown, base, {linkify}) : html ? renderSimpleHtml(html, base) : []);
     markImageBlocks(body);
     return body;
 }
@@ -188,7 +191,9 @@ export function commentItem(n: CommentNode, ctx: ThreadContext): HTMLElement {
     const toggle = newHtml('button', {type: 'button', class: 'fb-collapse', 'aria-expanded': 'true', 'aria-label': 'Collapse thread', title: 'Collapse thread'});
     const hidden = newHtml('span', {class: 'fb-collapsed-count'});
     addHtml(box, 'header', {class: 'fb-comment-meta'}, [toggle, ...authorParts(n.item), dot(), ...timeParts(n.item, ctx.permalink(n.id)), hidden]);
-    box.appendChild(commentBody(n.item, str(n.item.url) ?? n.feedUrl));
+    // With the feed's rules, bare URLs are links only where they allow it; comment feeds without rules keep them as links.
+    const rules = ctx.submissions?.policies?.comments;
+    box.appendChild(commentBody(n.item, str(n.item.url) ?? n.feedUrl, rules ? rules.urlAutoLinking === true : true));
 
     const actions = addHtml(box, 'footer', {class: 'fb-comment-actions'});
     const reactions = reactionsBar(n.item, ctx.submissions);

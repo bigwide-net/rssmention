@@ -27,6 +27,7 @@ import { Config, getConfig, SpaceConfig } from './config';
 import { HttpError } from './exceptions';
 import { fetchFeed, httpRequest } from './fetch';
 import { log as rootLog } from './log';
+import { hasForbiddenChars } from './sanitize';
 import { readJson, withGroupLock, writeJson } from './storage';
 import { postsFeedUrl, proxyFeedUrl, spaceBaseUrl } from './urls';
 
@@ -163,7 +164,7 @@ const ownHosts = (config: Config) => [new URL(config.baseUrl).hostname, ...confi
 
 // The host of a callback URL, if the hub may call it: http(s), no credentials, no fragment, not this server.
 export function callbackHost(config: Config, callback: string): string | undefined {
-    if (callback.length > MAX_CALLBACK || /[\s#]/.test(callback) || !/^https?:\/\//i.test(callback)) return undefined;
+    if (callback.length > MAX_CALLBACK || /[\s#]/.test(callback) || hasForbiddenChars(callback) || !/^https?:\/\//i.test(callback)) return undefined;
     let url: URL;
     try {
         url = new URL(callback);
@@ -194,8 +195,8 @@ export async function hubRequest(config: Config, hub: Hub, contentType: string |
     const lease = field(form, 'hub.lease_seconds');
     if (lease !== undefined && !/^\d{1,10}$/.test(lease)) throw new HubError(400, 'invalid_request', 'hub.lease_seconds must be a number of seconds');
     const secret = field(form, 'hub.secret');
-    if (secret !== undefined && Buffer.byteLength(secret) > MAX_SECRET_BYTES)
-        throw new HubError(400, 'invalid_request', `hub.secret must be less than ${MAX_SECRET_BYTES + 1} bytes`);
+    if (secret !== undefined && (Buffer.byteLength(secret) > MAX_SECRET_BYTES || !/^[\x20-\x7e]*$/.test(secret)))
+        throw new HubError(400, 'invalid_request', `hub.secret must be printable ASCII, less than ${MAX_SECRET_BYTES + 1} bytes`);
     const intent: Intent = {
         mode, topic, callback, host,
         lease: lease === undefined ? MAX_LEASE : Math.min(MAX_LEASE, Math.max(MIN_LEASE, Number(lease))),

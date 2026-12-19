@@ -72,7 +72,8 @@ const downloadLink = (url: string, text: string) => newHtml('a', {href: url, dow
 
 /** Under the player: the enclosure's details and a download link; the other attachments as a list. */
 function addAttachments(parts: HTMLElement[], item: JsonFeedItem, imageUrl: string | undefined): void {
-    const all = itemAttachments(item);
+    // Attachments come from other feeds too (external boards): only web addresses become links.
+    const all = itemAttachments(item).filter(a => /^https?:\/\//i.test(a.url ?? ''));
     const player = parts.findIndex(p => p.classList.contains('postMedia'));
     const played = player >= 0 ? all.find(a => a.url == parts[player].querySelector('audio, video')?.getAttribute('src')) : undefined;
     if (played)
