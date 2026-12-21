@@ -40,7 +40,7 @@ npm test
 
 `bin/rssmention-control.sh install` builds rssmention, checks the config and installs it as a systemd
 service on a server over SSH. Copy `deploy.example.json5` to `deploy.json5` and fill in the
-host, directories, config file and secret files. The forums' avatars, home pages and about.md files and the groups'
+host, directories, config file and secret files. The forums' avatars, banners, home pages and about.md files and the groups'
 icons are uploaded with the config; they must be below its directory. `restart`, `status` and `logs` control the running
 service.
 
@@ -148,6 +148,7 @@ proxy: {
         // websubToken: "…",  // the publisher calls /comments/news/websub/publish after changes; else:
         // pollMinutes: 5,    // the source is polled every 5 minutes
         // add: { websub: true, comments: true, reactions: true, shares: true },
+        // baseUrl: "https://comments.news.example", // optional: the proxy's URLs on a host of its own
     },
 },
 ```
@@ -161,6 +162,14 @@ each format. Each source is served at `/proxy/<id>.xml` (RSS) or `/proxy/<id>.js
 The proxy's comments work like those of any `feedComments` feed, with the same endpoints below
 `/comments/<id>` (comment and mention endpoints, replies feeds, moderation queue, hub, admin). So a proxy id
 can't also be a `feedComments` id.
+
+**A host of its own.** With `baseUrl` (also in `feedComments` entries), all URLs of the entry are built from it
+instead of the global `baseUrl`: with `baseUrl: "https://comments.news.example"`, the feeds are
+`https://comments.news.example/proxy/news.(json|xml)`, and the comment endpoints, replies feeds, hub and queue
+are below `https://comments.news.example/comments/news/`. The host must reach this service, e.g. as another
+hostname of the same reverse proxy or Cloudflare tunnel; rssmention answers every path on every host it gets.
+It counts as one of the server's own hosts: no sources of comments and mentions there, no hub callbacks, and
+identity tokens for the entry's moderation queue are for its origin.
 The proxy URLs are the feed's URLs: replies target `<proxy URL>#<post guid>`, and their `inReplyTo` names
 them. Replies to the source URLs, and to its archives, are accepted too. rssmention checks posts at the source.
 
@@ -232,11 +241,15 @@ forums: [
         name: "Two Waves Forum",
         description: "Discussions about RSS, podcasts and open social networks", // optional
         avatar: "forum/avatar.png",   // optional: a square image, at least 400 × 400 pixels
+        banner: "forum/banner.jpg",   // optional: a wide image, 5:1, at least 2500 × 500 pixels
         homepage: "forum/index.md",   // optional: Markdown
         about: "forum/about.md",      // optional: the site's profile (AboutSpec), served at /.well-known/about.md
         // the boards in their order (default: all groups, in config order): group ids, groups with a shorter
         // title for the forum, and feeds on other servers
         groups: ["twowaves", { url: "https://blog.example/feed.json", title: "The Blog" }, { group: "announcements", title: "Announcements" }],
+        // optional: the places visitors should find, shown below the summary: the profile of another domain
+        // ({profile, title?}: the title is a label in front of the domain) or a web page ({url, title?})
+        links: [{ profile: "twowavesandadot.blog", title: "Run by" }, { url: "https://twowavesandadot.blog/rules.html", title: "Rules" }],
     },
 ],
 ```
@@ -259,7 +272,7 @@ are read at startup. On each forum's host, rssmention serves:
 
 - `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
   in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#site-properties)
-  of RFC-15 (the profile type `https://bigwide.net/ns/profile-type`: `forum`, `…/title`, `…/summary`, `…/avatar`), and its boards in their order, with the
+  of RFC-15 (the profile type `https://bigwide.net/ns/profile-type`: `forum`, `…/title`, `…/summary`, `…/avatar`, `…/banner`), and its boards in their order, with the
   link relation `https://bigwide.net/ns/feed` of
   [RFC-15](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#feeds):
   the JSON Feeds of its groups' posts, with the group's name as the title, and the feeds on other servers. Groups that accept posts say so with the link properties
@@ -273,10 +286,15 @@ are read at startup. On each forum's host, rssmention serves:
   announces feeds that need an identity token: readers offer to subscribe as the user, and pages for
   visitors (rssmention-ui, webpup) leave them out. The home page is linked as an RFC-6
   [page](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#pages) with
-  `https://bigwide.net/ns/webpup-homepage`.
+  `https://bigwide.net/ns/webpup-homepage`. Last, the forum's `links`, as RFC-15
+  [links](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#links):
+  `https://bigwide.net/ns/profile-link` (`https://<domain>/`) and `https://bigwide.net/ns/web-link`, with the
+  title as the label (`titles.default`). A web page and a profile may share a domain, e.g. a profile link to
+  `example.com` and a web link to `https://example.com/`.
 - `/index.md`: the home page, if configured.
 - `/.well-known/about.md`: the site's profile ([AboutSpec](https://aboutspec.org)), if configured (`about`).
 - `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
+- `/banner.<ext>`: the banner, likewise.
 
 The feeds stay at `baseUrl`; only these files are on the forum's host.
 

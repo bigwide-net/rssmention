@@ -19,7 +19,7 @@ import { approveSubmission, dismissReview, rejectSubmission } from '../lib/proce
 import { checkGuid, checkOptionalLine } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { readQueue, SOURCE_ABOUT, StoredItem } from '../lib/storage';
-import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl } from '../lib/urls';
+import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl, spaceRootUrl } from '../lib/urls';
 import { getSpace } from './mention';
 
 export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md';
@@ -30,17 +30,19 @@ export const MAX_REASON_LENGTH = 500;
  * The domain of the reader, from its identity token. `read` for fetching a feed, which accepts read
  * tokens. Throws 401 without a valid token.
  */
-async function identify(event: IncomingHttpRequest, realm: string, what: string, read: boolean): Promise<string> {
+async function identify(event: IncomingHttpRequest, realm: string, what: string, read: boolean, space?: SpaceConfig): Promise<string> {
     const token = bearerToken(event.headers);
     if (!token)
         throw new IdentityError(401, `Only ${what} can ${read ? 'read this feed' : 'moderate'}. `
             + 'Use a feed reader that supports identity tokens (RFC-10), and subscribe as yourself.', undefined, realm);
-    return (await verifyIdentityToken(token, new URL(getConfig().baseUrl).origin, read)).host;
+    // RFC-10: the token is for the origin of the feed, i.e. the space's own host if it has one
+    const config = getConfig();
+    return (await verifyIdentityToken(token, new URL(space ? spaceRootUrl(config, space) : config.baseUrl).origin, read)).host;
 }
 
 // The domain of a moderator of the space. Throws 401 without a valid token, 403 for other domains.
 async function moderator(event: IncomingHttpRequest, space: SpaceConfig, read: boolean): Promise<string> {
-    const host = await identify(event, `${space.name}: moderation queue`, `the moderators of ${space.name}`, read);
+    const host = await identify(event, `${space.name}: moderation queue`, `the moderators of ${space.name}`, read, space);
     if (!isModerator(space, host)) throw new HttpError('Forbidden', 403, `@${host} is not a moderator of ${space.name}`);
     return host;
 }

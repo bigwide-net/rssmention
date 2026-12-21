@@ -17,7 +17,7 @@ import {
     findComment, findInQueue, findMention, findPending, findPublishedPost, findQueuedSource, findSource, isReview, isSourceGuid, postExists, readComments,
     readMentions, readPostMeta, readQueue, withGroupLock, writePostMeta,
 } from '../lib/storage';
-import { normalizeFeedRef, parseTarget, sourceKey, statusUrl, Target } from '../lib/urls';
+import { normalizeFeedRef, ownOrigins, parseTarget, sourceKey, statusUrl, Target } from '../lib/urls';
 
 // Sources that are currently queued or processed, per space: source key -> guid.
 const pending = new Map<string, string>();
@@ -155,7 +155,7 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
     const sourceProblem = checkSourceUrl(source);
     if (sourceProblem)
         throw new InvalidRequestError(sourceProblem);
-    if (new URL(source).origin == new URL(config.baseUrl).origin)
+    if (ownOrigins(config).includes(new URL(source).origin))
         throw new InvalidRequestError('source must not be on this server');
     const parsedTarget = parseTarget(config, space, target);
 

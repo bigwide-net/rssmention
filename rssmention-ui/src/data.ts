@@ -15,6 +15,9 @@ export const LEGACY_PAGES_REL = NS + 'webpup-pages';
 export const HIDDEN_PROP = NS + 'webpup-hidden';
 /** The forum's home page: shown above the boards on the start page, not as a page of its own. */
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
+/** RFC-15 links, shown in the header below the summary: web pages, and the profiles of other domains. */
+export const WEB_LINK_REL = NS + 'web-link';
+export const PROFILE_LINK_REL = NS + 'profile-link';
 
 /** The host-meta.json properties rssmention-ui uses (RFC-6, Site properties). */
 export interface SiteProps {
@@ -72,6 +75,16 @@ export interface Board {
     archives?: Archives;
 }
 
+/** An RFC-15 link. A web link's text is its label, else its URL; a profile link's text is its domain, with
+ *  the label in front of it. */
+export interface SiteLink {
+    kind: 'web' | 'profile';
+    url: string;
+    /** web: the URL as text; profile: the domain. */
+    text: string;
+    label?: string;
+}
+
 export interface Site {
     origin: string;
     /** The forum's host name (without a port): also its @handle. */
@@ -84,6 +97,8 @@ export interface Site {
     pages: SitePage[];
     homepage?: MarkdownFile;
     footer?: MarkdownFile;
+    /** RFC-15 web and profile links, in the order of host-meta.json. */
+    links: SiteLink[];
 }
 
 interface HostMetaLink {
@@ -288,6 +303,30 @@ export function boardLinks(hm: HostMeta | undefined, origin: string, language?: 
     return boards;
 }
 
+/** The RFC-15 links, in their order: web links to http(s) URLs, profile links to domains (the origin
+ *  https://<domain>/, where the profile is, as rssmention-ui has no profile view of its own). Each URL and each
+ *  domain once. */
+export function siteLinks(hm: HostMeta | undefined, language?: string): SiteLink[] {
+    const seen = new Set<string>();
+    const links: SiteLink[] = [];
+    for (const link of Array.isArray(hm?.links) ? hm!.links : []) {
+        const kind = link?.rel == WEB_LINK_REL ? 'web' : link?.rel == PROFILE_LINK_REL ? 'profile' : undefined;
+        const url = kind && httpUrl(link.href, 'https://invalid/');
+        if (!url || !/^https?:\/\//i.test(String(link.href).trim()))
+            continue;
+        const u = new URL(url);
+        if (kind == 'profile' && (u.protocol != 'https:' || u.port || u.username || u.pathname != '/' || u.search || u.hash))
+            continue;
+        const key = kind + ' ' + (kind == 'web' ? u.href : u.hostname);
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        const label = linkTitle(link, language);
+        links.push(kind == 'web' ? {kind, url: u.href, text: label ?? u.href} : {kind, url: u.origin + '/', text: u.hostname, ...label && {label}});
+    }
+    return links;
+}
+
 /** "rules" for .../rules.md: the page's name in URLs. */
 const nameOfPage = (url: string) => slug(decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '').replace(/\.(md|markdown|txt)$/i, '')) || 'page';
 
@@ -351,6 +390,7 @@ export async function loadSite(origin = location.origin): Promise<Site> {
         pages,
         homepage,
         footer: siteProps.footer && footerText != undefined ? {url: siteProps.footer, markdown: footerText} : undefined,
+        links: siteLinks(hostMeta, siteProps.language),
     };
 }
 

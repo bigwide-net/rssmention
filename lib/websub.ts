@@ -29,7 +29,7 @@ import { fetchFeed, httpRequest } from './fetch';
 import { log as rootLog } from './log';
 import { hasForbiddenChars } from './sanitize';
 import { readJson, withGroupLock, writeJson } from './storage';
-import { postsFeedUrl, proxyFeedUrl, spaceBaseUrl } from './urls';
+import { ownOrigins, postsFeedUrl, proxyFeedUrl, spaceBaseUrl } from './urls';
 
 export const HUB_PATH = '/websub';
 // Subscriptions per callback host and feed.
@@ -159,8 +159,8 @@ export interface Intent {
     secret?: string;
 }
 
-// The hosts of this server: its base URL and its forums. The hub doesn't call them.
-const ownHosts = (config: Config) => [new URL(config.baseUrl).hostname, ...config.forums.map(f => f.host)];
+// The hosts of this server: its base URLs and its forums. The hub doesn't call them.
+const ownHosts = (config: Config) => [...ownOrigins(config).map(o => new URL(o).hostname), ...config.forums.map(f => f.host)];
 
 // The host of a callback URL, if the hub may call it: http(s), no credentials, no fragment, not this server.
 export function callbackHost(config: Config, callback: string): string | undefined {

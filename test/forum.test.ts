@@ -80,7 +80,16 @@ describe('forums', () => {
             [[{ host: 'f.example', name: 'F', avatar: 'index.md' }], /avatar must be an image/],
             [[{ host: 'f.example', name: 'F', avatar: 'missing.png' }], /cannot read missing.png/],
             [[{ host: 'f.example', name: 'F', homepage: 'missing.md' }], /cannot read missing.md/],
-            [[{ host: 'f.example', name: 'F', banner: 'x' }], /unknown key banner/],
+            [[{ host: 'f.example', name: 'F', banner: 'index.md' }], /banner must be an image/],
+            [[{ host: 'f.example', name: 'F', links: {} }], /links must be an array/],
+            [[{ host: 'f.example', name: 'F', links: ['https://x.example/'] }], /links\[0\] must be an object/],
+            [[{ host: 'f.example', name: 'F', links: [{ title: 'X' }] }], /links\[0\] needs either url or profile/],
+            [[{ host: 'f.example', name: 'F', links: [{ url: 'https://x.example/', profile: 'x.example' }] }], /needs either url or profile/],
+            [[{ host: 'f.example', name: 'F', links: [{ url: 'mailto:a@x.example' }] }], /links\[0\]\.url must be an absolute http\(s\) URL/],
+            [[{ host: 'f.example', name: 'F', links: [{ profile: 'https://x.example/about' }] }], /links\[0\]\.profile must be a domain/],
+            [[{ host: 'f.example', name: 'F', links: [{ profile: 'x.example', label: 'X' }] }], /links\[0\]: unknown key label/],
+            [[{ host: 'f.example', name: 'F', links: [{ profile: 'x.example' }, { profile: 'https://X.example/' }] }], /links: x.example is listed twice/],
+            [[{ host: 'f.example', name: 'F', links: [{ url: 'https://x.example' }, { url: 'https://x.example/' }] }], /https:\/\/x.example\/ is listed twice/],
             [{ host: 'f.example', name: 'F' }, /forums must be an array/],
         ])('rejects %j', (forums, message) => {
             expect(() => parse(forums)).toThrow(ConfigError);
@@ -100,6 +109,23 @@ describe('forums', () => {
                 { url: 'https://x.example/feed', title: 'X', type: 'application/atom+xml' },
                 { group: 'a' },
             ]);
+        });
+
+        it('reads the banner and the profile links', () => {
+            writeFileSync(path.join(dir, 'banner.jpg'), PNG);
+            const [forum, plain] = parse([{ host: 'f.example', name: 'F', banner: 'banner.jpg', links: [
+                { profile: 'Project.Example', title: 'Part of' },
+                { url: 'https://project.example/docs', title: 'Docs' },
+                { profile: 'https://other.example/' },
+            ] }, { host: 'g.example', name: 'G' }]).forums;
+            expect(forum.banner).toEqual({ ext: 'jpg', contentType: 'image/jpeg', data: PNG });
+            expect(forum.links).toEqual([
+                { kind: 'profile', href: 'https://project.example/', title: 'Part of' },
+                { kind: 'web', href: 'https://project.example/docs', title: 'Docs' },
+                { kind: 'profile', href: 'https://other.example/' },
+            ]);
+            expect(plain.banner).toBeUndefined();
+            expect(plain.links).toEqual([]);
         });
 
         it('says that forum is now forums', () => {
@@ -211,6 +237,23 @@ describe('forums', () => {
             const res = await hostMeta({ Host: 'localhost:3040' }).expect(200);
             expect(res.body.properties).toEqual({ 'https://bigwide.net/ns/profile-type': 'forum', 'https://bigwide.net/ns/title': 'Local', 'https://bigwide.net/ns/avatar': 'http://localhost:3040/icon.png' });
             expect((await hostMeta({ Host: 'b.example' })).body.properties['https://bigwide.net/ns/title']).toBe('Forum B');
+        });
+
+        it('gives the banner and the profile links in host-meta.json, and serves the banner', async () => {
+            writeFileSync(path.join(dir, 'banner.jpg'), PNG);
+            setConfig(parse([{ host: 'a.example', name: 'Forum A', banner: 'banner.jpg',
+                links: [{ profile: 'project.example', title: 'Part of' }, { url: 'https://project.example/' }] }]));
+            const res = await hostMeta({ Host: 'a.example', 'X-Forwarded-Proto': 'https' }).expect(200);
+            expect(res.body.properties['https://bigwide.net/ns/banner']).toBe('https://a.example/banner.jpg');
+            expect(res.body.links.slice(-2)).toEqual([
+                { rel: 'https://bigwide.net/ns/profile-link', href: 'https://project.example/', titles: { default: 'Part of' } },
+                { rel: 'https://bigwide.net/ns/web-link', href: 'https://project.example/' },
+            ]);
+            const banner = await request(app()).get('/banner.jpg').set('Host', 'a.example').expect(200);
+            expect(banner.headers['content-type']).toBe('image/jpeg');
+            expect(banner.headers['content-security-policy']).toBe('sandbox');
+            expect(Buffer.compare(banner.body, PNG)).toBe(0);
+            await request(app()).get('/banner.png').set('Host', 'a.example').expect(404);
         });
 
         it('serves each forum\'s home page and avatar', async () => {

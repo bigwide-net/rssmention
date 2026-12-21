@@ -5,10 +5,17 @@ import { isValidExternalGuid } from './sanitize';
 
 export type FeedFormat = 'json' | 'xml';
 
+// The public URL that the space's URLs are built from: its own (feeds only, e.g. on a host of their own), else baseUrl.
+export const spaceRootUrl = (config: Config, space: SpaceConfig) => space.baseUrl ?? config.baseUrl;
+
 // The base URL of a group (/groups/<id>) or of the comments of a feed (/comments/<id>).
 export function spaceBaseUrl(config: Config, space: SpaceConfig): string {
-    return `${config.baseUrl}/${space.path}`;
+    return `${spaceRootUrl(config, space)}/${space.path}`;
 }
+
+/** The origins of this server: baseUrl's, and those of the feeds with a baseUrl of their own. */
+export const ownOrigins = (config: Config): string[] =>
+    [...new Set([config.baseUrl, ...Object.values(config.feedComments).flatMap(s => s.baseUrl ?? [])].map(u => new URL(u).origin))];
 
 /**
  * The icon of a group's feeds: the group's own (config `icon`), else the avatar of the forum it is a board of.
@@ -46,7 +53,7 @@ export function archiveTemplate(config: Config, space: SpaceConfig, format: Feed
 export const archiveNumber = (n: number) => n - 1;
 
 // A proxy: the feed as rssmention serves it, with its comments added.
-export const proxyFeedUrl = (config: Config, space: SpaceConfig, format: FeedFormat) => proxyUrl(config.baseUrl, space.id, format);
+export const proxyFeedUrl = (config: Config, space: SpaceConfig, format: FeedFormat) => proxyUrl(spaceRootUrl(config, space), space.id, format);
 export const proxyUrl = (baseUrl: string, id: string, format: FeedFormat) => `${baseUrl}/proxy/${id}.${format}`;
 
 // The URLs at which a feed space's feed is published, and fetched: for a proxy, its sources.

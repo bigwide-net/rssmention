@@ -85,9 +85,14 @@
             name: "Two Waves Forum",
             description: "Discussions about RSS, podcasts and open social networks", // optional
             // avatar: "forum/avatar.png", // optional, relative to this file: served at /icon.png. Square, >= 400x400 pixels
+            // banner: "forum/banner.jpg", // optional, relative to this file: served at /banner.jpg. 5:1, >= 2500x500 pixels
             // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
             // theme: "rssmention-ui/themes/paper.css", // optional, with ui: the web interface's theme, relative to this file
             groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
+            // links: [ // optional: shown below the summary (RFC-15 links), in this order
+            //     { profile: "twowavesandadot.blog", title: "Run by" }, // another domain's profile; title: a label in front of the domain
+            //     { url: "https://twowavesandadot.blog/rules.html", title: "Rules" }, // a web page; title: the link's text (default: the URL)
+            // ],
         },
     ],
 
@@ -132,6 +137,8 @@
             //                                           // changes. Without, rssmention polls the source every pollMinutes
             // pollMinutes: 5, // without websubToken: how often the source is fetched to notify the hub's subscribers (1 to 1440)
             // add: { websub: true, comments: true, reactions: true, shares: true }, // what the proxy adds (default: all); comments, reactions or shares also add the submissions element
+            // baseUrl: "https://comments.news.example", // optional, also for feedComments: the entry's URLs on a host of its own (it must reach this service),
+            //                                           // e.g. https://comments.news.example/proxy/news.xml. Default: the global baseUrl
         },
     },
 }

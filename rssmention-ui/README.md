@@ -4,7 +4,7 @@ A single-page website for a [rssmention](../README.md) forum, rendered in the vi
 forum's `/.well-known/host-meta.json` and the JSON Feeds it lists, without any server code. It is to
 rssmention what [webpup](https://github.com/bigwide-net/webpup) is to a PUPS domain:
 
-- the forum's **header**: avatar, name and summary (RFC-6 site properties of `host-meta.json`);
+- the forum's **header**: banner, avatar, name, summary and links (RFC-15 site properties and links of `host-meta.json`);
 - the **start page**: the forum's home page (Markdown) and its boards, each with its newest post;
 - a **board**: its posts as a list of threads (title or excerpt, author, time, number of comments), with
   archive pages for older posts ([RFC-13](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md));

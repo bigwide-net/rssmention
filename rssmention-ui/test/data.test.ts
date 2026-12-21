@@ -1,4 +1,4 @@
-import { archivesOf, archiveUrl, boardLinks, boardNameOf, configOf, rssUrlOf } from '../src/data';
+import { archivesOf, archiveUrl, boardLinks, boardNameOf, configOf, rssUrlOf, siteLinks } from '../src/data';
 
 const NS = 'https://bigwide.net/ns/';
 
@@ -65,4 +65,34 @@ test('config', () => {
     expect(configOf(undefined)).toEqual({embeds: 'on', themeSelector: true});
     expect(configOf('{}')).toEqual({embeds: 'on', themeSelector: false});
     expect(configOf('{"embeds": "consent", "theme-selector": true}')).toEqual({embeds: 'consent', themeSelector: true});
+});
+
+describe('RFC-15 links', () => {
+    const WEB = 'https://bigwide.net/ns/web-link', PROFILE = 'https://bigwide.net/ns/profile-link';
+
+    it('lists web and profile links in their order, each URL and each domain once', () => {
+        expect(siteLinks({links: [
+            {rel: 'https://bigwide.net/ns/feed', href: 'https://x.example/feed.json'},
+            {rel: PROFILE, href: 'https://Project.example/', titles: {default: 'Part of', de: 'Teil von'}},
+            {rel: WEB, href: 'https://project.example/', titles: {default: 'Website'}},
+            {rel: WEB, href: 'http://shop.example/cart'},
+            {rel: PROFILE, href: 'https://project.example'},
+            {rel: WEB, href: 'https://project.example/'},
+        ]}, 'de')).toEqual([
+            {kind: 'profile', url: 'https://project.example/', text: 'project.example', label: 'Teil von'},
+            {kind: 'web', url: 'https://project.example/', text: 'Website'},
+            {kind: 'web', url: 'http://shop.example/cart', text: 'http://shop.example/cart'},
+        ]);
+    });
+
+    it('leaves out other schemes, relative URLs and profile links that are not a domain', () => {
+        expect(siteLinks({links: [
+            {rel: WEB, href: 'javascript:alert(1)'},
+            {rel: WEB, href: '/about'},
+            {rel: PROFILE, href: 'http://x.example/'},
+            {rel: PROFILE, href: 'https://x.example/about'},
+            {rel: PROFILE, href: 'https://x.example:8443/'},
+        ]})).toEqual([]);
+        expect(siteLinks(undefined)).toEqual([]);
+    });
 });

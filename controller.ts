@@ -13,7 +13,7 @@ import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, fee
 import {
     approveItemHandler, deleteItemHandler, dismissItemHandler, getFeedPostHandler, getItemHandler, listLogHandler, rejectItemHandler, replaceItemHandler, setCommentingHandler,
 } from './handler/admin';
-import { forumAboutHandler, forumHomepageHandler, forumIconHandler, forumPageHandler, groupIconHandler, tosHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
+import { forumAboutHandler, forumBannerHandler, forumHomepageHandler, forumIconHandler, forumPageHandler, groupIconHandler, tosHandler, forumUiAssetHandler, hostMetaHandler, rootHandler, UI_ASSET_FILES } from './handler/forum';
 import { hubGetHandler, hubHandler, hubPublishHandler, startProxyPolling } from './handler/websub';
 import { approveActionHandler, combinedQueueFeedHandler, dismissActionHandler, queueFeedHandler, rejectActionHandler } from './handler/queue';
 
@@ -98,6 +98,7 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/index.md', wrapHandlerExpress(forumHomepageHandler));
     app.get('/.well-known/about.md', wrapHandlerExpress(forumAboutHandler));
     app.get('/icon.:ext', wrapHandlerExpress(forumIconHandler));
+    app.get('/banner.:ext', wrapHandlerExpress(forumBannerHandler));
 
     // The WebSub hub of the posts feeds
     app.post('/websub', wrapHandlerExpress(hubHandler));

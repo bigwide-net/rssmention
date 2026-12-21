@@ -1,4 +1,4 @@
-// The page: the forum's header (avatar, name, summary), the navigation (start page, boards, pages),
+// The page: the forum's header (banner, avatar, name, summary, links), the navigation (start page, boards, pages),
 // the current page's panel, the theme selector and the footer.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
 import { markImageBlocks } from '@lib/postviewer/src/image-blocks';
@@ -68,6 +68,11 @@ function header(s: Site): HTMLElement {
     const summary = siteSummary(s);
     if (summary)
         addHtml(id, 'p', {class: 'fb-summary'}, summary);
+    if (s.links.length)
+        addHtml(id, 'ul', {class: 'fb-links'}, s.links.map(l => newHtml('li', {class: `fb-link fb-link-${l.kind}`}, [
+            l.label ? newHtml('span', {class: 'fb-link-label'}, l.label + ': ') : '',
+            newHtml('a', {href: l.url, rel: 'noopener', target: '_blank'}, l.text),
+        ])));
     return top;
 }
 

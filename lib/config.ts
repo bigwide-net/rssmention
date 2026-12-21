@@ -79,6 +79,9 @@ export interface SpaceConfig {
     id: string;
     // 'groups/<id>' or 'comments/<id>': the URL path below baseUrl and the data directory below varDir.
     path: string;
+    // feeds only (config `baseUrl` of feedComments and proxy entries): the public URL that the space's URLs are
+    // built from, without trailing slash, e.g. on a host of its own. Without, the global baseUrl.
+    baseUrl?: string;
     name: string;
     topic: string;
     socialSpec?: string;
@@ -165,6 +168,8 @@ export interface ForumConfig {
     description?: string;
     // served at /icon.<ext>
     avatar?: ImageFile;
+    // a wide image (RFC-15: 5:1, at least 2500 × 500 pixels), served at /banner.<ext>
+    banner?: ImageFile;
     // Markdown, served at /index.md
     homepage?: string;
     // Markdown, served at /.well-known/about.md: the site's profile (AboutSpec, RFC-6)
@@ -175,6 +180,16 @@ export interface ForumConfig {
     groups: string[];
     // CSS served at /theme.css with the web interface (config.ui), e.g. a theme of rssmention-ui
     theme?: string;
+    // the places the forum wants its visitors to find (RFC-15 links), in their order
+    links: ForumLink[];
+}
+
+/** A link of a forum's profile (RFC-15 "Links"): a web page (`web-link`) or the profile of another domain
+ *  (`profile-link`, href `https://<domain>/`), with an optional label. */
+export interface ForumLink {
+    kind: 'web' | 'profile';
+    href: string;
+    title?: string;
 }
 
 /** A board of a forum: one of its groups, optionally with a shorter title for the forum (default: the group's name),
@@ -469,7 +484,9 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
 // What feedComments and proxy entries share: everything but the feed's URLs. `extraKeys` are the entry's own keys.
 function parseFeedSpace(where: string, id: string, raw: any, baseDir: string, extraKeys: string[]): SpaceConfig {
     checkId(where, id, where.split('.')[0]);
-    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'websubToken', ...extraKeys], baseDir);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'websubToken', 'baseUrl', ...extraKeys], baseDir);
+    const ownBaseUrl = raw.baseUrl === undefined ? undefined : parseHttpUrl(`${where}.baseUrl`, raw.baseUrl);
+    if (ownBaseUrl && /[?#]/.test(ownBaseUrl)) throw new ConfigError(`${where}.baseUrl must not have a query or fragment`);
     const websubToken = requireString(`${where}.websubToken`, raw.websubToken, true);
     if (websubToken !== undefined && websubToken.length < 12) throw new ConfigError(`${where}.websubToken must have at least 12 characters`);
     for (const key of Object.keys(rules))
@@ -493,6 +510,7 @@ function parseFeedSpace(where: string, id: string, raw: any, baseDir: string, ex
         type: 'feed',
         id,
         path: `comments/${id}`,
+        ...(ownBaseUrl ? { baseUrl: ownBaseUrl.replace(/\/+$/, '') } : {}),
         ...common,
         topic: requireString(`${where}.topic`, raw.topic, true) ?? common.name,
         acceptPosts: false,
@@ -550,7 +568,7 @@ function parseProxy(id: string, raw: any, baseDir: string, baseUrl: string): Spa
     const formats = (['xml', 'json'] as const).filter(f => sources[f]);
     return {
         ...space,
-        feeds: [...formats.map(f => proxyUrl(baseUrl, id, f)), ...formats.map(f => sources[f]!)],
+        feeds: [...formats.map(f => proxyUrl(space.baseUrl ?? baseUrl, id, f)), ...formats.map(f => sources[f]!)],
         proxy: { sources, ...(add.websub && !space.websubToken ? { pollMinutes: poll } : {}), add },
     };
 }
@@ -619,7 +637,7 @@ export function forumHost(host: string): string | undefined {
 function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig {
     if (!isPlainObject(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
-        if (!['host', 'name', 'description', 'avatar', 'homepage', 'about', 'groups', 'theme'].includes(key))
+        if (!['host', 'name', 'description', 'avatar', 'banner', 'homepage', 'about', 'groups', 'theme', 'links'].includes(key))
             throw new ConfigError(`${where}: unknown key ${key}`);
     const host = forumHost(requireString(`${where}.host`, raw.host)!);
     if (!host) throw new ConfigError(`${where}.host must be a host name, e.g. "forum.example.com", or "*" for all others`);
@@ -635,6 +653,7 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         if (boards.findIndex(o => ('group' in o ? o.group : o.url) == key) != i) throw new ConfigError(`${where}.groups: ${key} is listed twice`);
     });
     const avatar = parseImage(`${where}.avatar`, raw.avatar, baseDir);
+    const banner = parseImage(`${where}.banner`, raw.banner, baseDir);
     const homepageFile = requireString(`${where}.homepage`, raw.homepage, true);
     const aboutFile = requireString(`${where}.about`, raw.about, true);
     const themeFile = requireString(`${where}.theme`, raw.theme, true);
@@ -644,12 +663,49 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         name: requireString(`${where}.name`, raw.name)!,
         description: requireString(`${where}.description`, raw.description, true),
         avatar,
+        ...(banner ? { banner } : {}),
         homepage: homepageFile && readConfigFile(`${where}.homepage`, homepageFile, baseDir).toString('utf8'),
         ...(aboutFile ? { about: readConfigFile(`${where}.about`, aboutFile, baseDir).toString('utf8') } : {}),
         boards,
         groups: ids,
         ...(themeFile ? { theme: readConfigFile(`${where}.theme`, themeFile, baseDir).toString('utf8') } : {}),
+        links: parseForumLinks(`${where}.links`, raw.links),
     };
+}
+
+// An absolute http(s) URL, normalized.
+function parseHttpUrl(where: string, raw: any): string {
+    const value = requireString(where, raw)!;
+    let parsed: URL | undefined;
+    try {
+        parsed = new URL(value);
+    } catch { }
+    if (parsed?.protocol != 'http:' && parsed?.protocol != 'https:') throw new ConfigError(`${where} must be an absolute http(s) URL`);
+    return parsed.href;
+}
+
+// The forum's profile links: { url, title? } for a web page, { profile, title? } for another domain's profile.
+function parseForumLinks(where: string, raw: any): ForumLink[] {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) throw new ConfigError(`${where} must be an array of links ({url, title} or {profile, title})`);
+    const links = raw.map((entry, i): ForumLink => {
+        const at = `${where}[${i}]`;
+        if (!isPlainObject(entry)) throw new ConfigError(`${at} must be an object: {url, title} or {profile, title}`);
+        for (const key of Object.keys(entry))
+            if (!['url', 'profile', 'title'].includes(key)) throw new ConfigError(`${at}: unknown key ${key}`);
+        if ((entry.url === undefined) == (entry.profile === undefined)) throw new ConfigError(`${at} needs either url or profile`);
+        const title = requireString(`${at}.title`, entry.title, true);
+        if (entry.url !== undefined) return { kind: 'web', href: parseHttpUrl(`${at}.url`, entry.url), ...(title ? { title } : {}) };
+        const domain = forumHost(requireString(`${at}.profile`, entry.profile)!.replace(/^https:\/\//i, '').replace(/\/$/, ''));
+        if (!domain || domain == '*') throw new ConfigError(`${at}.profile must be a domain, e.g. "example.com"`);
+        return { kind: 'profile', href: `https://${domain}/`, ...(title ? { title } : {}) };
+    });
+    // RFC-15: each URL once, and each domain once; a web page may be at the root of a domain that is also a profile link
+    links.forEach((l, i) => {
+        if (links.findIndex(o => o.kind == l.kind && o.href == l.href) != i)
+            throw new ConfigError(`${where}: ${l.kind == 'web' ? l.href : l.href.slice(8, -1)} is listed twice`);
+    });
+    return links;
 }
 
 // A group with the title it has on the forum, e.g. "Announcements" for "Two Waves Announcements": {group, title?}.
@@ -666,14 +722,7 @@ function parseExternalBoard(where: string, raw: any): ExternalBoard {
     if (!isPlainObject(raw)) throw new ConfigError(`${where} must be a group id, a group with a title ({group, title}) or a feed ({url, title})`);
     for (const key of Object.keys(raw))
         if (!['url', 'title', 'format', 'posting'].includes(key)) throw new ConfigError(`${where}: unknown key ${key}`);
-    let url: string;
-    try {
-        const parsed = new URL(requireString(`${where}.url`, raw.url)!);
-        if (parsed.protocol != 'http:' && parsed.protocol != 'https:') throw new Error();
-        url = parsed.href;
-    } catch (err) {
-        throw err instanceof ConfigError ? err : new ConfigError(`${where}.url must be an absolute http(s) URL`);
-    }
+    const url = parseHttpUrl(`${where}.url`, raw.url);
     const format = requireString(`${where}.format`, raw.format, true);
     if (format !== undefined && !FEED_TYPES[format]) throw new ConfigError(`${where}.format must be json, rss or atom`);
     if (raw.posting !== undefined && raw.posting != 'open' && raw.posting != 'restricted')

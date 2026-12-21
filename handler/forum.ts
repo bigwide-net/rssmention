@@ -1,9 +1,9 @@
 // The forums (config.forums): groups as the boards of a site, each forum on a host of its own. The request's
 // host picks the forum. /.well-known/host-meta.json describes it with the site properties of RFC-15 (profile type
-// `forum`) and lists its boards (RFC-15 feed links): the feeds of its groups and feeds on other servers, so that clients find all of them from
-// the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar and /.well-known/about.md its
-// profile. With config.ui, the host also serves the web
-// interface, rssmention-ui, at / and /p/*.
+// `forum`) and lists its boards (RFC-15 feed links): the feeds of its groups and feeds on other servers, so that
+// clients find all of them from the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar,
+// /banner.<ext> its banner and /.well-known/about.md its profile, and RFC-15 links name the web pages and profiles
+// it wants visitors to find. With config.ui, the host also serves the web interface, rssmention-ui, at / and /p/*.
 import { ForumConfig, forumHost, getConfig, ImageFile, SpaceConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
@@ -15,6 +15,9 @@ export const NS = 'https://bigwide.net/ns/';
 export const FEED_REL = NS + 'feed';
 // The site's pages (RFC-15; formerly webpup-pages).
 export const PAGES_REL = NS + 'pages';
+// The places the site wants its visitors to find (RFC-15 "Links"): web pages and the profiles of other domains.
+export const WEB_LINK_REL = NS + 'web-link';
+export const PROFILE_LINK_REL = NS + 'profile-link';
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
 export const ACCESS_PROP = NS + 'access';
 // What kind of site the host is (RFC-15 "Profile types"): a forum's is `forum`.
@@ -87,6 +90,7 @@ export function hostMeta(forum: ForumConfig, origin: string) {
     const properties: Record<string, string> = { [PROFILE_TYPE_PROP]: 'forum', [NS + 'title']: forum.name };
     if (forum.description) properties[NS + 'summary'] = forum.description;
     if (forum.avatar) properties[NS + 'avatar'] = `${origin}/icon.${forum.avatar.ext}`;
+    if (forum.banner) properties[NS + 'banner'] = `${origin}/banner.${forum.banner.ext}`;
     const groups = forum.groups.map(id => config.groups[id]);
     // A group's title on the forum: the shorter one of its board, else its name.
     const titleOf = (group: SpaceConfig) => forum.boards.find(b => 'group' in b && b.group == group.id)?.title ?? group.name;
@@ -106,6 +110,8 @@ export function hostMeta(forum: ForumConfig, origin: string) {
         feed(combinedQueueUrl(config), 'All moderation queues', restricted));
     if (forum.homepage)
         links.push({ rel: PAGES_REL, type: 'text/markdown', href: `${origin}/index.md`, properties: { [HOMEPAGE_PROP]: 'true' } });
+    links.push(...forum.links.map(({ kind, href, title }) =>
+        ({ rel: kind == 'web' ? WEB_LINK_REL : PROFILE_LINK_REL, href, ...title && { titles: { default: title } } })));
     return { properties, links };
 }
 
@@ -140,6 +146,10 @@ function imageResponse(event: IncomingHttpRequest, file: ImageFile | undefined):
 
 export async function forumIconHandler(_log: LogContext, event: IncomingHttpRequest) {
     return imageResponse(event, getForum(event).forum.avatar);
+}
+
+export async function forumBannerHandler(_log: LogContext, event: IncomingHttpRequest) {
+    return imageResponse(event, getForum(event).forum.banner);
 }
 
 // GET /groups/:group/tos.<ext>, /comments/:feed/tos.<ext>: the terms of service, if the config names a file.

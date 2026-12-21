@@ -3,7 +3,7 @@ process.env.LIMITS_MAX_PER_IP_PER_MINUTE = '100000';
 import request from 'supertest';
 import { createApp } from '../controller';
 import { pollProxy, websubIdle } from '../handler/websub';
-import { parseConfig } from '../lib/config';
+import { getConfig, parseConfig } from '../lib/config';
 import { HttpRequestOptions } from '../lib/fetch';
 import { externalPostGuid } from '../lib/ids';
 import { processorDeps } from '../lib/processor';
@@ -11,7 +11,7 @@ import { clearProxyCache, PROXY_CACHE_MS, proxyDeps } from '../lib/proxy';
 import { whenIdle } from '../lib/queue';
 import { clearStatuses } from '../lib/status';
 import { writePostMeta } from '../lib/storage';
-import { websubDeps } from '../lib/websub';
+import { callbackHost, websubDeps } from '../lib/websub';
 import { ADMIN_TOKEN, BASE, jsonFeed, testConfig } from './helpers';
 
 const SRC_XML = 'https://news.example/rss.xml';
@@ -158,6 +158,14 @@ describe('proxy', () => {
             expect(() => parse({ pollMinutes: 0 })).toThrow('pollMinutes must be a whole number');
             expect(() => parse({ feeds: [SRC_XML] })).toThrow('proxy.news: unknown key feeds');
             expect(() => parse({}, { feedComments: { news: { name: 'x', adminToken: ADMIN_TOKEN, feeds: [SRC_XML] } } })).toThrow('feedComments has an entry news already');
+        });
+
+        it('takes a baseUrl of its own, e.g. a host of its own, for all its URLs', () => {
+            const space = parse({ baseUrl: 'https://comments.news.example/' });
+            expect(space.baseUrl).toBe('https://comments.news.example');
+            expect(space.feeds).toEqual(['https://comments.news.example/proxy/news.xml', 'https://comments.news.example/proxy/news.json', SRC_XML, SRC_JSON]);
+            expect(() => parse({ baseUrl: 'comments.news.example' })).toThrow('proxy.news.baseUrl must be an absolute http(s) URL');
+            expect(() => parse({ baseUrl: 'https://comments.news.example/?x' })).toThrow('must not have a query or fragment');
         });
 
         it('is enough without groups and feedComments', () => {
@@ -335,6 +343,34 @@ describe('proxy', () => {
 
         it('takes replies to the source feed', async () => {
             expect(await comment(`${SRC_JSON}#p-1`)).toMatchObject({ status: 'success' });
+        });
+    });
+
+    describe('on a host of its own', () => {
+        const OWN = 'https://comments.news.example';
+        beforeEach(() => setup({ baseUrl: OWN }));
+
+        it('gives its own URLs in the feed', async () => {
+            const res = await get('/proxy/news.json').set('Host', 'comments.news.example');
+            expect(res.headers.link).toBe(`<${OWN}/comments/news/websub>; rel="hub", <${OWN}/proxy/news.json>; rel="self"`);
+            const feed = JSON.parse(res.text);
+            expect(feed).toMatchObject({ feed_url: `${OWN}/proxy/news.json`, _submissions: { url: `${OWN}/comments/news/comment` } });
+            expect(feed.items[0]._source.comments.feedUrl).toBe(`${OWN}/comments/news/post/p-1.json`);
+        });
+
+        it('takes replies to its own proxy URLs, and none from its own host', async () => {
+            sources[BOB] = { status: 200, body: jsonFeed([{ guid: 'c1', markdown: 'Nice', inReplyTo: `${OWN}/proxy/news.json#p-1`, account: '@bob.example', author: 'Bob' }]) };
+            const ok = await request(app).post('/comments/news/comment').type('form').send({ source: `${BOB}#c1`, target: `${OWN}/proxy/news.json#p-1` });
+            expect([ok.status, ok.body.message]).toEqual([201, undefined]);
+            await whenIdle();
+            expect((await get(`/comments/news/status/${ok.body.guid}`)).body).toMatchObject({ status: 'success' });
+            const own = await request(app).post('/comments/news/comment').type('form').send({ source: `${OWN}/x.json#c1`, target: `${OWN}/proxy/news.json#p-1` });
+            expect([own.status, own.body.message]).toEqual([400, 'source must not be on this server']);
+        });
+
+        it('is one of the hosts that the hub never calls', () => {
+            expect(callbackHost(getConfig(), `${OWN}/cb`)).toBeUndefined();
+            expect(callbackHost(getConfig(), 'https://reader.example/cb')).toBe('reader.example');
         });
     });
 
