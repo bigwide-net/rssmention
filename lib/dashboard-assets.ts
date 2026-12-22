@@ -70,6 +70,17 @@ export const DASHBOARD_JS = `'use strict';
 })();
 `;
 
+const rssBubble = `<g transform='rotate(8 348 97)'>
+    <path fill='#dc652e' d='M304 87q0-22 22-22h45q22 0 22 22v23q0 16-14 21v15l-22-14h-31q-22 0-22-22z'/>
+    <path fill='#f68039' d='M304 83q0-22 22-22h45q22 0 22 22v23q0 16-14 21v15l-22-14h-31q-22 0-22-22z'/>
+    <circle cx='335' cy='109' r='4' fill='white'/>
+    <path fill='none' stroke='white' stroke-width='5.5' stroke-linecap='round' d='M334 92a18 18 0 0 1 18 18M334 79a31 31 0 0 1 31 31'/>
+  </g>`;
+
+export const DASHBOARD_FAVICON = 'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="299 53 100 100">${rssBubble}</svg>`
+);
+
 export const DASHBOARD_CSS = `:root {
   color-scheme: light dark;
   --conversation: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 530 170'>\\
@@ -90,12 +101,7 @@ export const DASHBOARD_CSS = `:root {
     <path fill='%23fffaf5' d='M225 49q0-24 24-24h52q24 0 24 24v30q0 23-24 23h-35l-23 16v-17q-18-4-18-22z'/>\\
     <g fill='%23e67638'><circle cx='252' cy='64' r='6'/><circle cx='274' cy='64' r='6'/><circle cx='296' cy='64' r='6'/></g>\\
   </g>\\
-  <g transform='rotate(8 348 97)'>\\
-    <path fill='%23dc652e' d='M304 87q0-22 22-22h45q22 0 22 22v23q0 16-14 21v15l-22-14h-31q-22 0-22-22z'/>\\
-    <path fill='%23f68039' d='M304 83q0-22 22-22h45q22 0 22 22v23q0 16-14 21v15l-22-14h-31q-22 0-22-22z'/>\\
-    <circle cx='335' cy='109' r='4' fill='white'/>\\
-    <path fill='none' stroke='white' stroke-width='5.5' stroke-linecap='round' d='M334 92a18 18 0 0 1 18 18M334 79a31 31 0 0 1 31 31'/>\\
-  </g>\\
+  ${encodeURIComponent(rssBubble)}\\
   <path fill='none' stroke='%23df7838' stroke-linecap='round' stroke-width='3.5' d='m202 63-11-3m18-9-7-8m3 32-10 4m158-39 4-10m7 16 10-7'/>\\
 </svg>");
   --tint: light-dark(#fff2e5, #402d24);

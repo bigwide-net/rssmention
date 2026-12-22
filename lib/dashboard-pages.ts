@@ -1,6 +1,7 @@
 // The HTML of the dashboard's pages (handler/dashboard.ts), in the style of Masthead's pages.ts.
 import { Config, SpaceConfig } from './config';
 import { escapeHtml as h } from './content';
+import { DASHBOARD_FAVICON } from './dashboard-assets';
 import { Member, ROLE_NAMES } from './dashboard-store';
 import { Counts, UserAgentFetches } from './stats';
 
@@ -47,6 +48,7 @@ ${NAV.map(([href, label]) => `<a href="${href}"${href == o.current ? ' aria-curr
 <meta name="referrer" content="same-origin">
 <meta name="robots" content="noindex">
 <title>${h(title)} · rssmention</title>
+<link rel="icon" type="image/svg+xml" href="${DASHBOARD_FAVICON}">
 <link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
