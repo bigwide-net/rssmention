@@ -35,6 +35,8 @@ npm test
 | `RSSMENTION_ALLOW_PRIVATE_TARGETS` | `true` allows fetching sources on private addresses (development only) |
 | `LIMITS_*` | rate limits, see `lib/limits.middleware.ts` |
 | `HAPPY_SECRET` | secret for the `/happy` health endpoints |
+| `RSSMENTION_DASHBOARD_BOOTSTRAP_SECRET` | creates the [dashboard](#dashboard)'s first passkey, once (at least 16 characters) |
+| `RSSMENTION_DASHBOARD_RECOVERY_SECRET` | set only to replace the dashboard's lost passkeys; each value works once |
 
 ### Deploying
 
@@ -488,6 +490,72 @@ and comments at once instead of polling. It has a hub for the groups, and one fo
 ```json5
 websub: { maxSubscribers: 1000, trustedDomains: ["feedly.com", "inoreader.com"] }, // or false: no hub
 ```
+
+## Dashboard
+
+With `dashboard` in the config, rssmention serves a web interface for a team on a host of its own:
+
+```json5
+dashboard: {
+    url: "https://dashboard.twowavesandadot.blog", // http only for localhost
+    // access: { teamDomain: "twowaves.cloudflareaccess.com", aud: "<AUD tag>" }, // sign-in with Cloudflare Access too
+},
+```
+
+It shows:
+
+- **Overview**: for each group, feed and proxy, the requests of its posts feed and of its comment feeds in the
+  last hour and the last 24 hours, the comments published in that time, and the active WebSub subscriptions of
+  its posts feeds. The posts feed of a group counts with its archives, that of a proxy is the proxied feed; a feed
+  published elsewhere has none here. Only answered requests count. Comments are new published comments, not
+  edits, reactions or mentions. The counters are kept per minute in `stats.json` and written once a minute.
+  A proxy whose source failed the last time it was fetched (an error, an HTTP status other than 200, or no valid
+  feed of its format) shows the error there, with the time of the last success. This is kept in memory: after a
+  restart, it shows once the source is fetched again (by a reader, or by the hub's polling).
+- **Configuration**: the settings as rssmention read them at startup, with the defaults and templates applied, and
+  the addresses of each group and feed. Tokens are hidden.
+  The page of a group or proxy also lists who reads its posts feed, by user agent, never by address:
+  - **Recent fetchers**: the last `dashboard.recentFetchers` (default 1000, `0`: none) fetchers of the posts feed,
+    each a combination of user agent and address, kept in memory only and lost on restart. They are shown by user
+    agent, with the number of fetchers (addresses) and the last fetch.
+  - **WebSub subscribers**: the user agents of the active subscriptions of its posts feeds, with the number of
+    subscriptions and the last subscription or renewal. The hub stores the user agent of each subscription request
+    with the subscription in `websub.json`; subscriptions from before this have none. Feeds of `feedComments` with a
+    `websubToken` list their subscribers too.
+- **People**: the members and their roles. Every member sees who is on the team; admins change it.
+- **Account**: the member's name, passkeys and sessions.
+
+The host must reach this service, like a forum's host, and serves nothing else: it can't be `baseUrl`'s, an entry's
+`baseUrl`'s or a forum's. Sign-in works as in Masthead: with passkeys only, no passwords.
+
+1. Set `RSSMENTION_DASHBOARD_BOOTSTRAP_SECRET` (at least 16 characters; `dashboardBootstrapSecretFile` in
+   `deploy.json5`) and restart. Open `/setup` on the dashboard's host, enter your name and the secret, and create a
+   passkey: you are the first admin. `/setup` works only while there are no members.
+2. Members sign in at `/login` with their passkeys. More passkeys, e.g. for another device, are added under
+   **Account**; adding or removing one asks for a passkey again, so a stolen session can't add its own. A member's
+   last way to sign in can't be removed.
+3. **People.** Members are **Admins**, who manage the people, or **Viewers**, who see the overview and the
+   configuration. An admin invites someone with a link that works once, for 7 days, and is shown only once: the
+   admin sends it on a channel they trust, and whoever opens it first creates a passkey and is a member with the
+   chosen role. On a member's page, admins change the role, make a *passkey link* for a member who lost their passkeys
+   (it adds a passkey, the others stay), and remove the member, whose sessions end at once. Open links can be revoked.
+   Every change asks for the admin's passkey again. The last admin can't be removed or made a viewer.
+4. Lost all passkeys of every admin? Set `RSSMENTION_DASHBOARD_RECOVERY_SECRET` and open `/recover`: choose the admin;
+   a new passkey replaces all of theirs, and their sessions end. Each value of the secret works once.
+
+With `access`, [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) in front of the
+dashboard's host signs members in by email too: rssmention checks the JWT that Access adds to each request
+(`Cf-Access-Jwt-Assertion`) against the team's keys, the issuer and the application's AUD tag, and signs in the
+member with that email. Admins add such members, and members' addresses, on the People page; removing an address
+ends the sessions it started. A member who signs in with Access only has no passkey to confirm changes with: they make
+their first one on their account page, which works only on a request that passed Access as them.
+
+The dashboard of the first version had a single admin: its passkeys and sessions become the first member, an admin
+named "Admin" (rename yourself under **Account**).
+
+A session is a host-only cookie (`__Host-`, HttpOnly, SameSite=Lax) holding a random id, valid for 30 days; only its hash
+is stored. Forms check their `Origin`, and after 5 failed sign-ins in 15 minutes, further attempts wait 1, 2, 4, …
+minutes.
 
 ## Endpoints
 
@@ -972,6 +1040,8 @@ $RSSMENTION_VAR/groups/<group>/  or  $RSSMENTION_VAR/comments/<feed>/
                                                                       the counts are in post.json
   sources.json                                                        source URL → guid (edits/deletes)
 $RSSMENTION_VAR/websub.json                                           WebSub subscriptions
+$RSSMENTION_VAR/stats.json                                            the dashboard's counters, per minute, for 24 hours
+$RSSMENTION_VAR/dashboard.json                                        the dashboard's members, passkeys, invitations, sessions (hashes)
 ```
 
 Post guids are 10 base62 characters. For posts of `feedComments`, the post guid is derived from the

@@ -32,6 +32,12 @@
   // Optional local file with the secret for the /happy health endpoints (HAPPY_SECRET).
   happySecretFile: "",
 
+  // Optional local files with the secrets of the dashboard (config `dashboard`): the bootstrap secret creates its
+  // first passkey once, at /setup (RSSMENTION_DASHBOARD_BOOTSTRAP_SECRET, at least 16 characters); the recovery
+  // secret replaces lost passkeys at /recover (RSSMENTION_DASHBOARD_RECOVERY_SECRET). Leave "" when not needed.
+  dashboardBootstrapSecretFile: "",
+  dashboardRecoverySecretFile: "",
+
   // Further environment variables for the service, e.g. DEBUG, LIMITS_*, OPENROUTER_URL.
   env: {
     // LIMITS_MAX_PER_IP_PER_MINUTE: 60,

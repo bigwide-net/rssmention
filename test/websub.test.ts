@@ -52,7 +52,7 @@ describe('WebSub hub', () => {
         cleanup = undefined as any;
     });
 
-    const hub = (form: Record<string, string>) => request(app).post('/websub').type('form').send(form);
+    const hub = (form: Record<string, string>) => request(app).post('/websub').set('User-Agent', 'Reader/1.0').type('form').send(form);
     const subscribe = (callback: string, extra: Record<string, string> = {}) =>
         hub({ 'hub.mode': 'subscribe', 'hub.topic': TOPIC, 'hub.callback': callback, ...extra });
 
@@ -153,6 +153,7 @@ describe('WebSub hub', () => {
             });
             expect(await subscriptions(TOPIC)).toEqual([{
                 topic: TOPIC, callback: 'https://reader.example/cb?feed=1', host: 'reader.example', secret: 's3cret', expiresAt: expect.any(Number), createdAt: expect.any(Number),
+                userAgent: 'Reader/1.0', renewedAt: expect.any(Number),
             }]);
             const file = JSON.parse(readFileSync(path.join(getConfig().varDir, 'websub.json'), 'utf8'));
             expect(file.subscriptions).toHaveLength(1);

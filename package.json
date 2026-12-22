@@ -16,6 +16,7 @@
   "license": "MIT",
   "dependencies": {
     "@downread/happy-server": "^1.1.0",
+    "@simplewebauthn/server": "^14.2.1",
     "cors": "^2.8.6",
     "dotenv": "^18.0.9",
     "express": "^5.3.0",

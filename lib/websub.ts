@@ -27,7 +27,7 @@ import { Config, getConfig, SpaceConfig } from './config';
 import { HttpError } from './exceptions';
 import { fetchFeed, httpRequest } from './fetch';
 import { log as rootLog } from './log';
-import { hasForbiddenChars } from './sanitize';
+import { cleanLine, hasForbiddenChars } from './sanitize';
 import { readJson, withGroupLock, writeJson } from './storage';
 import { ownOrigins, postsFeedUrl, proxyFeedUrl, spaceBaseUrl } from './urls';
 
@@ -103,7 +103,12 @@ export interface Subscription {
     // ms since the epoch
     expiresAt: number;
     createdAt: number;
+    // the User-Agent of the latest subscription request, and when it was verified (for the dashboard)
+    userAgent?: string;
+    renewedAt?: number;
 }
+
+export const MAX_USER_AGENT = 512;
 
 // ---- store ----
 
@@ -157,6 +162,7 @@ export interface Intent {
     // seconds
     lease: number;
     secret?: string;
+    userAgent?: string;
 }
 
 // The hosts of this server: its base URLs and its forums. The hub doesn't call them.
@@ -181,7 +187,8 @@ const field = (form: Record<string, unknown>, name: string) => typeof form[name]
  * Checks a subscription request (WebSub "Subscriber Sends Subscription Request"), a form-encoded POST, as
  * Express parsed it. Returns the intent to verify after answering `202`. Throws HubError.
  */
-export async function hubRequest(config: Config, hub: Hub, contentType: string | undefined, form: Record<string, unknown> | undefined): Promise<Intent> {
+export async function hubRequest(config: Config, hub: Hub, contentType: string | undefined, form: Record<string, unknown> | undefined,
+    userAgent?: string): Promise<Intent> {
     if ((contentType ?? '').split(';')[0].trim().toLowerCase() != 'application/x-www-form-urlencoded' || !form)
         throw new HubError(415, 'unsupported_type', 'Send the request form-encoded (application/x-www-form-urlencoded)');
     const mode = field(form, 'hub.mode');
@@ -201,6 +208,7 @@ export async function hubRequest(config: Config, hub: Hub, contentType: string |
         mode, topic, callback, host,
         lease: lease === undefined ? MAX_LEASE : Math.min(MAX_LEASE, Math.max(MIN_LEASE, Number(lease))),
         ...(mode == 'subscribe' && secret ? { secret } : {}),
+        ...(userAgent ? { userAgent: cleanLine(userAgent, MAX_USER_AGENT) } : {}),
     };
     const full = mode == 'subscribe' && noRoom(config, await subscriptions(), intent);
     if (full) throw full;
@@ -258,7 +266,10 @@ export async function verifyIntent(config: Config, i: Intent): Promise<boolean> 
             renewed = !!old;
             return [
                 ...subs.filter(s => s != old),
-                { topic: i.topic, callback: i.callback, host: i.host, ...(i.secret ? { secret: i.secret } : {}), expiresAt: now + i.lease * 1000, createdAt: old?.createdAt ?? now },
+                {
+                    topic: i.topic, callback: i.callback, host: i.host, ...(i.secret ? { secret: i.secret } : {}), expiresAt: now + i.lease * 1000,
+                    createdAt: old?.createdAt ?? now, ...(i.userAgent ? { userAgent: i.userAgent } : {}), renewedAt: now,
+                },
             ];
         });
         if (refused) {

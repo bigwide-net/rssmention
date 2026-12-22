@@ -8,6 +8,9 @@ import { IncomingHttpRequest, RawResponse } from './lib/server-common';
 import { log as rootLog, LogContext } from './lib/log';
 import { Config, getConfig, setConfig } from './lib/config';
 import { startStatusCleanup } from './lib/status';
+import { count, Metric, recordFetch, startStats } from './lib/stats';
+import { dashboardMiddleware } from './handler/dashboard';
+import { getSpace } from './handler/mention';
 import { commentHandler, mentionHandler, startRerating, statusHandler } from './handler/mention';
 import { archiveFeedHandler, commentsFeedHandler, feedCommentRepliesHandler, feedPostRepliesHandler, postsFeedHandler, proxyFeedHandler, submissionsHandler } from './handler/feeds';
 import {
@@ -74,6 +77,18 @@ export function wrapHandlerExpress(f: (log: LogContext, event: IncomingHttpReque
     };
 }
 
+// Counts the answered requests of a feed for the dashboard (lib/stats.ts), under its group or feed.
+// With `fetchers`, it also remembers the fetcher (user agent and address) of a posts feed, in memory.
+function counted(metric: Metric, f: (log: LogContext, event: IncomingHttpRequest) => any, fetchers = false) {
+    return async (log: LogContext, event: IncomingHttpRequest) => {
+        const result = await f(log, event);
+        const space = getSpace(event).path, dashboard = getConfig().dashboard;
+        count(space, metric);
+        if (fetchers && dashboard) recordFetch(space, event.headers['user-agent'], event.sourceIp, dashboard.recentFetchers);
+        return result;
+    };
+}
+
 export function createApp(options: { happyServer?: boolean } = {}): express.Express {
     const app = express();
     app.set('trust proxy', false);
@@ -86,6 +101,8 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.use(cors({ origin: '*', exposedHeaders: ['Location', 'Link', 'WWW-Authenticate', 'Authentication-Info'] }));
     const rateLimiter = createRateLimitMiddleware({ maxPerIpPerMinute: 60 });
     app.use(rateLimiter);
+    // The dashboard, on a host of its own (config.dashboard)
+    app.use(dashboardMiddleware());
     const finishHappyServerInit = options.happyServer !== false ? initHappyServer(app, { vitals: {} }) : undefined;
 
     // The forum (config.forums): its description, the feeds of its groups, its home page and avatar, and
@@ -106,13 +123,13 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
 
     app.get('/groups/:group/icon.:ext', wrapHandlerExpress(groupIconHandler));
     app.get('/groups/:group/tos.:ext', wrapHandlerExpress(tosHandler));
-    app.get('/groups/:group/posts.json', wrapHandlerExpress(postsFeedHandler('json')));
-    app.get('/groups/:group/posts.xml', wrapHandlerExpress(postsFeedHandler('xml')));
-    app.get('/groups/:group/archive/:file', wrapHandlerExpress(archiveFeedHandler));
-    app.get('/groups/:group/comments/:post/comments.json', wrapHandlerExpress(commentsFeedHandler('json')));
-    app.get('/groups/:group/comments/:post/comments.xml', wrapHandlerExpress(commentsFeedHandler('xml')));
-    app.get('/groups/:group/comments/:post/:parent/comments.json', wrapHandlerExpress(commentsFeedHandler('json')));
-    app.get('/groups/:group/comments/:post/:parent/comments.xml', wrapHandlerExpress(commentsFeedHandler('xml')));
+    app.get('/groups/:group/posts.json', wrapHandlerExpress(counted('posts', postsFeedHandler('json'), true)));
+    app.get('/groups/:group/posts.xml', wrapHandlerExpress(counted('posts', postsFeedHandler('xml'), true)));
+    app.get('/groups/:group/archive/:file', wrapHandlerExpress(counted('posts', archiveFeedHandler)));
+    app.get('/groups/:group/comments/:post/comments.json', wrapHandlerExpress(counted('comments', commentsFeedHandler('json'))));
+    app.get('/groups/:group/comments/:post/comments.xml', wrapHandlerExpress(counted('comments', commentsFeedHandler('xml'))));
+    app.get('/groups/:group/comments/:post/:parent/comments.json', wrapHandlerExpress(counted('comments', commentsFeedHandler('json'))));
+    app.get('/groups/:group/comments/:post/:parent/comments.xml', wrapHandlerExpress(counted('comments', commentsFeedHandler('xml'))));
     app.get('/groups/:group/submissions.json', wrapHandlerExpress(submissionsHandler('json')));
     app.get('/groups/:group/submissions.xml', wrapHandlerExpress(submissionsHandler('xml')));
     app.post('/groups/:group/comment', wrapHandlerExpress(commentHandler));
@@ -134,12 +151,12 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     app.get('/groups/:group/admin/:log', wrapHandlerExpress(listLogHandler));
 
     // Proxied feeds, with their comments and hub added; the rest of a proxy is below /comments/:feed
-    app.get('/proxy/:feed.json', wrapHandlerExpress(proxyFeedHandler('json')));
-    app.get('/proxy/:feed.xml', wrapHandlerExpress(proxyFeedHandler('xml')));
+    app.get('/proxy/:feed.json', wrapHandlerExpress(counted('posts', proxyFeedHandler('json'), true)));
+    app.get('/proxy/:feed.xml', wrapHandlerExpress(counted('posts', proxyFeedHandler('xml'), true)));
 
     // Comments (and mentions) for feeds hosted elsewhere, and proxies
-    app.get('/comments/:feed/post/:file', wrapHandlerExpress(feedPostRepliesHandler));
-    app.get('/comments/:feed/comment/:file', wrapHandlerExpress(feedCommentRepliesHandler));
+    app.get('/comments/:feed/post/:file', wrapHandlerExpress(counted('comments', feedPostRepliesHandler)));
+    app.get('/comments/:feed/comment/:file', wrapHandlerExpress(counted('comments', feedCommentRepliesHandler)));
     app.get('/comments/:feed/tos.:ext', wrapHandlerExpress(tosHandler));
     app.get('/comments/:feed/submissions.json', wrapHandlerExpress(submissionsHandler('json')));
     app.get('/comments/:feed/submissions.xml', wrapHandlerExpress(submissionsHandler('xml')));
@@ -174,6 +191,7 @@ export function startController(config: Config) {
     startStatusCleanup();
     startRerating();
     startProxyPolling();
+    startStats().catch(err => rootLog.error('Starting the stats failed: {0}', err?.message ?? String(err)));
     const app = createApp();
     app.listen(getConfig().port, '0.0.0.0', () => {
         console.log(`rssmention running on http://localhost:${config.port}, public URL ${config.baseUrl}`);

@@ -61,6 +61,7 @@ const inflight = new Map<string, Promise<string>>();
 
 export function clearProxyCache() {
     cache.clear();
+    sourceStatuses.clear();
     inflight.clear();
 }
 
@@ -91,10 +92,31 @@ function fetchSource(url: string, fresh: boolean): Promise<string> {
 // The hub that the proxied feed names, if the proxy adds it and the hubs are on.
 export const proxyHub = (config: Config, space: SpaceConfig) => config.websub.enabled ? feedHub(config, space)?.url : undefined;
 
+export interface SourceStatus {
+    // ms since the epoch: the last attempt, and the last that worked
+    at: number;
+    okAt?: number;
+    // why the last attempt failed
+    error?: string;
+}
+
+// The outcome of the last attempt to proxy each source URL, in memory (for the dashboard).
+const sourceStatuses = new Map<string, SourceStatus>();
+
+export const sourceStatus = (url: string) => sourceStatuses.get(url);
+
 /** The proxied feed of the given format: the source with the additions. `fresh` fetches the source past the cache. */
 export async function proxiedFeed(config: Config, space: SpaceConfig, format: ProxyFormat, fresh = false): Promise<string> {
-    const body = await fetchSource(space.proxy!.sources[format]!, fresh);
-    return format == 'json' ? proxyJson(config, space, body) : proxyRss(config, space, body);
+    const url = space.proxy!.sources[format]!, at = proxyDeps.now();
+    try {
+        const body = await fetchSource(url, fresh);
+        const feed = format == 'json' ? proxyJson(config, space, body) : proxyRss(config, space, body);
+        sourceStatuses.set(url, { at, okAt: at });
+        return feed;
+    } catch (err: any) {
+        sourceStatuses.set(url, { at, okAt: sourceStatuses.get(url)?.okAt, error: err?.message ?? String(err) });
+        throw err;
+    }
 }
 
 // ---- what the proxy adds to each post ----

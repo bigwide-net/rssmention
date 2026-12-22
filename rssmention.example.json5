@@ -77,6 +77,14 @@
         },
     },
 
+    // dashboard: {                             // optional: a web interface for the admin, on a host of its own (see README)
+    //     url: "https://dashboard.twowavesandadot.blog",
+    //     access: {                              // optional: sign-in with Cloudflare Access, besides passkeys,
+    //         teamDomain: "twowaves.cloudflareaccess.com", // for the members whose emails admins add on the People page
+    //         aud: "<Application Audience (AUD) tag>",
+    //     },
+    // },
+
     // ui: "rssmention-ui/dist", // optional: serve the web interface (a build of rssmention-ui, relative to this file) on the forums' hosts
 
     forums: [ // optional: groups as the boards of forums, each on a host of its own, described in its /.well-known/host-meta.json

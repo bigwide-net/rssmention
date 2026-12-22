@@ -11,6 +11,7 @@ import { notifyPublished } from './notify';
 import { classifySubmission, matchReaction } from './reactions';
 import { cleanLine, httpUrl, MAX_FAILED_CONTENT_LENGTH, MAX_FAILURE_TEXT_LENGTH, MAX_NAME_LENGTH, quote, truncate } from './sanitize';
 import { time } from './server-common';
+import { count } from './stats';
 import { setStatus } from './status';
 import {
     addFailedComment, addFailedMention, addPublishedComment, addPublishedMention, appendToLog, deleteCommentTree, deleteMention, deletePost,
@@ -394,6 +395,7 @@ export async function publishItem(space: SpaceConfig, item: StoredItem): Promise
             const failure = await checkCommentAllowed(space, parent);
             if (failure) return { failure };
             await addPublishedComment(space.path, item);
+            count(space.path, 'published');
         }
     }
     await setSource(space.path, new URL(item._rssmention.source).href, item.id);

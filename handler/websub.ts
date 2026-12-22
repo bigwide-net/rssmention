@@ -42,7 +42,7 @@ function requestHub(config: Config, event: IncomingHttpRequest): Hub {
 // POST /websub, /comments/<feed>/websub: checks a subscription request, answers 202 and verifies it after the response.
 export async function hubHandler(_log: LogContext, event: IncomingHttpRequest) {
     const config = getConfig();
-    const intent = await hubRequest(config, requestHub(config, event), event.headers['content-type'], event.body);
+    const intent = await hubRequest(config, requestHub(config, event), event.headers['content-type'], event.body, event.headers['user-agent']);
     track(verifyIntent(config, intent));
     event.responseStatus = 202;
     return new RawResponse('The request will be verified at the callback.\n', 'text/plain; charset=utf-8');

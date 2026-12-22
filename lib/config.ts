@@ -235,6 +235,29 @@ export const MAX_SUBSCRIBERS = 100_000;
 // Cloud feed readers whose callbacks are accepted beyond maxSubscribers, as domains (subdomains included).
 export const TRUSTED_READERS = ['downread.com', 'feedly.com', 'inoreader.com', 'feedbin.com', 'newsblur.com', 'theoldreader.com', 'bazqux.com'];
 
+/** Cloudflare Access in front of the dashboard: the members with an email it signs, in a JWT, sign in with it. */
+export interface AccessConfig {
+    /** `https://<team>.cloudflareaccess.com`: the `iss` of its JWTs. */
+    issuer: string;
+    certsUrl: string;
+    /** The Application Audience (AUD) tag of the Access application. */
+    aud: string;
+}
+
+/** The dashboard (handler/dashboard.ts): a web interface for the admin, on a host of its own. */
+export interface DashboardConfig {
+    /** `https://dashboard.example.com`: where it runs, and the origin of every passkey ceremony. */
+    origin: string;
+    /** Its host name, lower-case. */
+    host: string;
+    access?: AccessConfig;
+    /** How many fetchers (user agent and address) of each posts feed are remembered, in memory. */
+    recentFetchers: number;
+}
+
+export const DEFAULT_RECENT_FETCHERS = 1000;
+export const MAX_RECENT_FETCHERS = 100_000;
+
 export interface Config {
     port: number;
     // Public URL of this service, without trailing slash. All feed URLs and targets are built from it.
@@ -252,6 +275,7 @@ export interface Config {
     // The forums' web interface (rssmention-ui), if configured.
     ui?: UiConfig;
     websub: WebSubConfig;
+    dashboard?: DashboardConfig;
 }
 
 export const RSSMENTION_NS = 'https://rssmention.bigwide.net/';
@@ -768,6 +792,38 @@ function parseWebSub(raw: any): WebSubConfig {
     };
 }
 
+// `dashboard: { url, access? }`. The URL is an origin; http only for localhost, when testing.
+function parseDashboard(raw: any): DashboardConfig | undefined {
+    if (raw === undefined) return undefined;
+    if (!isPlainObject(raw)) throw new ConfigError('dashboard must be an object');
+    for (const key of Object.keys(raw))
+        if (!['url', 'access', 'recentFetchers'].includes(key)) throw new ConfigError(`dashboard: unknown key ${key}`);
+    const { recentFetchers = DEFAULT_RECENT_FETCHERS } = raw;
+    if (!Number.isInteger(recentFetchers) || recentFetchers < 0 || recentFetchers > MAX_RECENT_FETCHERS)
+        throw new ConfigError(`dashboard.recentFetchers must be a whole number from 0 to ${MAX_RECENT_FETCHERS}`);
+    let url: URL | undefined;
+    try {
+        url = new URL(requireString('dashboard.url', raw.url)!);
+    } catch { }
+    const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (!url || !(url.protocol == 'https:' || url.protocol == 'http:' && local) || url.pathname != '/' || url.search || url.hash || url.username)
+        throw new ConfigError('dashboard.url must be the https URL of a host of its own, e.g. "https://dashboard.example.com" (http only for localhost)');
+    return { origin: url.origin, host: url.hostname.replace(/^\[|\]$/g, ''), recentFetchers, ...(raw.access !== undefined ? { access: parseAccess(raw.access) } : {}) };
+}
+
+function parseAccess(raw: any): AccessConfig {
+    if (!isPlainObject(raw)) throw new ConfigError('dashboard.access must be an object: { teamDomain, aud }');
+    if (raw.emails !== undefined)
+        throw new ConfigError('dashboard.access.emails is gone: add the people who sign in with Cloudflare Access on the dashboard\'s People page');
+    for (const key of Object.keys(raw))
+        if (!['teamDomain', 'aud'].includes(key)) throw new ConfigError(`dashboard.access: unknown key ${key}`);
+    const team = requireString('dashboard.access.teamDomain', raw.teamDomain)!.trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/$/, '');
+    if (!DOMAIN.test(team)) throw new ConfigError('dashboard.access.teamDomain must be your Access team domain, e.g. "acme.cloudflareaccess.com"');
+    const aud = requireString('dashboard.access.aud', raw.aud)!.trim();
+    if (!aud || aud.length > 256) throw new ConfigError('dashboard.access.aud must be the Application Audience (AUD) tag of the Access application');
+    return { issuer: `https://${team}`, certsUrl: `https://${team}/cdn-cgi/access/certs`, aud };
+}
+
 const fail = (message: string): never => { throw new ConfigError(message); };
 
 function parseForums(raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig[] {
@@ -810,6 +866,12 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
         throw new ConfigError('At least one group, feedComments or proxy entry must be configured');
     if (raw.sendMentions !== undefined && typeof raw.sendMentions != 'boolean')
         throw new ConfigError('sendMentions must be a boolean');
+    const forums = parseForums(raw.forum !== undefined ? fail('forum is now forums, an array of forums with a host each') : raw.forums, groups, baseDir);
+    const dashboard = parseDashboard(raw.dashboard);
+    // The dashboard answers every path of its host: no feed and no forum may be there.
+    const taken = [baseUrl, ...Object.values(feedComments).flatMap(s => s.baseUrl ?? [])].map(u => new URL(u).hostname);
+    if (dashboard && [...taken, ...forums.map(f => f.host)].includes(dashboard.host))
+        throw new ConfigError(`dashboard.url: the host ${dashboard.host} serves feeds or a forum; the dashboard needs a host of its own`);
     return {
         port: Number(env.RSSMENTION_PORT) || raw.port || 3040,
         baseUrl: baseUrl.replace(/\/+$/, ''),
@@ -818,9 +880,10 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
         moderators: parseModerators('moderators', raw.moderators),
         groups,
         feedComments,
-        forums: parseForums(raw.forum !== undefined ? fail('forum is now forums, an array of forums with a host each') : raw.forums, groups, baseDir),
+        forums,
         ...(raw.ui !== undefined ? { ui: parseUi(raw.ui, baseDir) } : {}),
         websub: parseWebSub(raw.websub),
+        ...(dashboard ? { dashboard } : {}),
     };
 }
 

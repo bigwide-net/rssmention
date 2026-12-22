@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createApp } from '../controller';
 import { processorDeps } from '../lib/processor';
 import { whenIdle } from '../lib/queue';
+import { clearStats, counts } from '../lib/stats';
 import { clearStatuses } from '../lib/status';
 import { readComments, readMentions, readPostMeta, SHARE_LIMIT, writePostMeta } from '../lib/storage';
 import { externalPostGuid } from '../lib/ids';
@@ -34,6 +35,7 @@ describe('feedComments', () => {
 
     beforeEach(() => {
         setup();
+        clearStats();
         sources = { [BLOG_JSON]: { status: 200, body: blogFeed([blogPost()]) } };
         processorDeps.fetchFeed = async (source: string) => {
             const url = new URL(source);
@@ -119,6 +121,9 @@ describe('feedComments', () => {
                 },
             }]);
             expect(await readPostMeta(S, POST)).toMatchObject({ external: 'post-42', externalUrl: POST_URL, archive: 0, total: 1 });
+            // the dashboard counts the published comment and the read of the replies feed
+            expect(counts(S, 'published')).toEqual({ hour: 1, day: 1 });
+            expect(counts(S, 'comments')).toEqual({ hour: 1, day: 1 });
 
             const xml = (await request(app).get('/comments/blog/post/post-42.xml')).text;
             expect(xml).toContain(`<source:inReplyTo feedUrl="${BLOG_XML}" feedTitle="The Blog">${BLOG_XML}#post-42</source:inReplyTo>`);

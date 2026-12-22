@@ -128,6 +128,8 @@ cmd_install() {
     local key
     key="$(secret openRouterKeyFile)"; [ -n "$key" ] && echo "OPENROUTER_API_KEY=$key"
     key="$(secret happySecretFile)"; [ -n "$key" ] && echo "HAPPY_SECRET=$key"
+    key="$(secret dashboardBootstrapSecretFile)"; [ -n "$key" ] && echo "RSSMENTION_DASHBOARD_BOOTSTRAP_SECRET=$key"
+    key="$(secret dashboardRecoverySecretFile)"; [ -n "$key" ] && echo "RSSMENTION_DASHBOARD_RECOVERY_SECRET=$key"
     # Any further variables (DEBUG, LIMITS_*, OPENROUTER_URL, ...) from the env map.
     node -e "const c=require('$APP_DIR/node_modules/json5').parse(require('fs').readFileSync('$CFG','utf8'));for(const [k,v] of Object.entries(c.env||{}))console.log(k+'='+v)"
   } > "$stage/rssmention.env"
