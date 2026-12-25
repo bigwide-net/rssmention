@@ -305,6 +305,12 @@ export interface SubscriberAgent {
     last?: number;
 }
 
+// Rows of a long list that the dashboard's script folds away (data-fold), behind a button that shows them.
+export const FOLDED_ROWS = 8;
+
+// Table rows, the ones after the first FOLDED_ROWS marked to be folded; without the script, all are shown.
+const foldedRows = (rows: string[]) => rows.map((r, i) => i < FOLDED_ROWS ? r : r.replace(/^<tr>/, '<tr data-fold>')).join('\n');
+
 function subscribersSection(agents: SubscriberAgent[]): string {
     return `<section>
 <h2>WebSub subscribers of the posts feed</h2>
@@ -312,7 +318,7 @@ function subscribersSection(agents: SubscriberAgent[]): string {
 ${agents.length ? `<div class="table-wrap"><table>
 <thead><tr><th scope="col">User agent</th><th scope="col" class="num">Subscriptions</th><th scope="col">Last subscribed or renewed</th></tr></thead>
 <tbody>
-${agents.map(a => `<tr><td>${a.ua ? `<code>${h(a.ua)}</code>` : '<span class="muted">none, or not recorded</span>'}</td>${num(a.subscriptions)}<td>${a.last ? when(a.last) : '<span class="muted">—</span>'}</td></tr>`).join('\n')}
+${foldedRows(agents.map(a => `<tr><td>${a.ua ? `<code>${h(a.ua)}</code>` : '<span class="muted">none, or not recorded</span>'}</td>${num(a.subscriptions)}<td>${a.last ? when(a.last) : '<span class="muted">—</span>'}</td></tr>`))}
 </tbody>
 </table></div>` : '<p class="muted">No active subscriptions.</p>'}
 </section>`;
@@ -333,7 +339,7 @@ Addresses are not shown: a user agent with several fetchers was used from severa
 ${f.userAgents.length ? `<div class="table-wrap"><table>
 <thead><tr><th scope="col">User agent</th><th scope="col" class="num">Fetchers</th><th scope="col">Last fetch</th></tr></thead>
 <tbody>
-${f.userAgents.map(u => `<tr><td>${u.ua ? `<code>${h(u.ua)}</code>` : '<span class="muted">none</span>'}</td>${num(u.fetchers)}<td>${when(u.last)}</td></tr>`).join('\n')}
+${foldedRows(f.userAgents.map(u => `<tr><td>${u.ua ? `<code>${h(u.ua)}</code>` : '<span class="muted">none</span>'}</td>${num(u.fetchers)}<td>${when(u.last)}</td></tr>`))}
 </tbody>
 </table></div>` : '<p class="muted">No fetches yet.</p>'}
 </section>`;

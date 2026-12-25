@@ -250,6 +250,15 @@ describe('dashboard', () => {
         expect(home.text).toContain('<a class="brand" href="/">rssmention</a>');
     });
 
+    it('marks the fetchers after the first eight to be folded away', async () => {
+        for (let i = 0; i < 10; i++)
+            recordFetch('groups/twowaves', `Reader/${i}`, '192.0.2.1', 1000);
+        const page = await get('/config/groups/twowaves', await setUp());
+        expect(page.text.match(/<tr data-fold>/g)).toHaveLength(2);
+        expect(page.text.match(/<tr><td><code>Reader\//g)).toHaveLength(8);
+        expect(page.text).toContain('No active subscriptions');
+    });
+
     it('shows the user agents of the posts feed\'s fetchers and subscribers, without addresses', async () => {
         await writeJson(path.join(varDir, 'websub.json'), {
             subscriptions: [

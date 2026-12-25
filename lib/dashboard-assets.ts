@@ -67,6 +67,22 @@ export const DASHBOARD_JS = `'use strict';
       return;
     }
   });
+
+  // Long lists: the rows marked data-fold are hidden behind a button that shows and hides them again.
+  for (const tbody of document.querySelectorAll('tbody:has(> tr[data-fold])')) {
+    const rows = tbody.querySelectorAll(':scope > tr[data-fold]'), total = tbody.rows.length;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'fold';
+    const set = open => {
+      for (const r of rows) r.hidden = !open;
+      button.setAttribute('aria-expanded', open);
+      button.textContent = open ? 'Show fewer' : 'Show all ' + total.toLocaleString('en-US');
+    };
+    button.addEventListener('click', () => set(button.getAttribute('aria-expanded') != 'true'));
+    set(false);
+    tbody.closest('.table-wrap').after(button);
+  }
 })();
 `;
 
@@ -181,6 +197,7 @@ fieldset label { display: flex; align-items: center; gap: .5rem; font-weight: 40
 input:is([type=radio], [type=checkbox]) { margin: 0; flex: none; width: 1rem; height: 1rem; }
 form.inline { display: inline; }
 form.inline button { padding: .2rem .7rem; font-size: .9rem; background: transparent; color: var(--accent); }
+button.fold { margin-top: .6rem; padding: .3rem .8rem; font-size: .9rem; background: transparent; color: var(--accent); }
 .fetch-error { font-size: .85rem; font-weight: 500; margin: .4rem 0 0; max-width: 32rem; }
 /* Dashboard illustration and totals */
 .welcome, .login::before {
