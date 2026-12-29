@@ -13,6 +13,8 @@
  * items (`_mentions`, in RSS `<atom:link rel="https://bigwide.net/ns/mention">`), and in RSS a webmention link to
  * it, if the feed has no webmention link.
  *
+ * A restricted proxy (lib/restricted.ts) has no hub: the source's hubs are removed, and the self link is the proxy URL.
+ *
  * Everything else stays as the source has it. What the proxy adds replaces elements of the same kind in the
  * source. RSS is rewritten as a tree that keeps text and attributes as they are written (entities, CDATA,
  * comments), so only the additions change.
@@ -168,10 +170,9 @@ async function proxyJson(config: Config, space: SpaceConfig, body: string): Prom
     if (!isObject(feed) || typeof feed.version != 'string' || !feed.version.startsWith('https://jsonfeed.org/version/') || !Array.isArray(feed.items))
         throw new ProxyError(`The feed ${space.proxy!.sources.json} is not a JSON Feed`);
     const add = space.proxy!.add, hub = proxyHub(config, space);
-    if (hub) {
-        feed.feed_url = proxyFeedUrl(config, space, 'json');
-        feed.hubs = [{ type: 'WebSub', url: hub }];
-    }
+    if (hub || space.proxy!.restricted) feed.feed_url = proxyFeedUrl(config, space, 'json');
+    if (hub) feed.hubs = [{ type: 'WebSub', url: hub }];
+    else if (space.proxy!.restricted) delete feed.hubs;
     if (hasSubmissions(add)) feed._submissions = submissionsJson(config, space);
     if (declaresMentions(space)) feed._mentions = { about: MENTIONS_ABOUT, url: mentionUrl(config, space) };
     const additions = await postAdditions(config, space, 'json', feed.items.map((item: any) => isObject(item) ? jsonGuid(item.id) : undefined));
@@ -296,11 +297,11 @@ async function proxyRss(config: Config, space: SpaceConfig, body: string): Promi
     const atoms = ns.prefixes([ATOM_NS]);
     const atomLink = (n: XNode, ...rels: string[]) => isNamed(n, atoms, 'link') && rels.includes((attr(n, 'rel') ?? '').trim().toLowerCase());
     const channelAdditions: string[] = [];
-    if (hub) {
+    if (hub || space.proxy!.restricted) {
         removeChildren(channel, n => atomLink(n, 'self', 'hub'));
         const atom = ns.prefix([ATOM_NS], 'atom');
-        channelAdditions.push(xel(`${atom}:link`, undefined, { rel: 'self', href: proxyFeedUrl(config, space, 'xml'), type: 'application/rss+xml' }),
-            xel(`${atom}:link`, undefined, { rel: 'hub', href: hub }));
+        channelAdditions.push(xel(`${atom}:link`, undefined, { rel: 'self', href: proxyFeedUrl(config, space, 'xml'), type: 'application/rss+xml' }));
+        if (hub) channelAdditions.push(xel(`${atom}:link`, undefined, { rel: 'hub', href: hub }));
     }
     if (hasSubmissions(add)) {
         removeChildren(channel, n => isNamed(n, ns.prefixes(RM_NS_URIS), 'submissions'));

@@ -271,7 +271,8 @@ async function storeMentioned(space: SpaceConfig, guid: string, mentioned: SentM
  * account is notified at most once per item, and at most MAX_MENTIONED_ACCOUNTS over all versions.
  */
 export function notifyPublished(space: SpaceConfig, guid: string, previous: SentMention[] = []): void {
-    if (!getConfig().sendMentions) return;
+    // RFC-18: others couldn't read the comments of a restricted feed, and would learn who comments there.
+    if (!getConfig().sendMentions || space.proxy?.restricted) return;
     track((async () => {
         const item = await findPublishedItem(space, guid);
         if (!item || item._rssmention.kind == 'mention') return;

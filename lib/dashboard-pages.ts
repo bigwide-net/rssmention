@@ -251,7 +251,7 @@ Only answered requests count. Published comments exclude edits, reactions and me
 
 // ---- configuration ----
 
-const SECRET_KEYS = new Set(['adminToken', 'websubToken']);
+const SECRET_KEYS = new Set(['adminToken', 'websubToken', 'checkUrl']);
 const LONG_TEXT = 160;
 
 function isImage(v: any): v is { ext: string, contentType: string, data: Buffer } {

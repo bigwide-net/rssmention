@@ -132,7 +132,22 @@ export interface ProxyConfig {
     // without websubToken: how often the source is fetched to notify the hub's subscribers of changes
     pollMinutes?: number;
     add: ProxyAdditions;
+    // only some domains may read the feed and its comments, and comment (lib/restricted.ts). Without, everybody may.
+    restricted?: RestrictedConfig;
 }
+
+/** Who has access to a restricted proxy: the `domains`, and those that the checker at `checkUrl` allows. */
+export interface RestrictedConfig {
+    // hosts, as RFC-10 identity tokens name them
+    domains: string[];
+    // a URL template with {profile} (the domain that asks), {feedName} (the entry's name) and {proxyName} (its id)
+    checkUrl?: string;
+    // how long the checker's answers are cached
+    cacheMinutes: number;
+}
+
+export const DEFAULT_CHECK_CACHE_MINUTES = 1;
+export const MAX_CHECK_CACHE_MINUTES = 24 * 60;
 
 export interface ProxyAdditions {
     // the hub (/comments/<id>/websub) and the proxy URL as the feed's self link, replacing the source's
@@ -579,21 +594,52 @@ function parseProxySources(where: string, raw: any): Partial<Record<ProxyFormat,
     return { ...url('rss'), ...url('json') };
 }
 
+const CHECK_PLACEHOLDERS = ['profile', 'feedName', 'proxyName'];
+
+// proxy.<id>.restricted: {domains, checkUrl, cacheMinutes} with domains, checkUrl or both; false: not restricted (e.g. to
+// override a template).
+function parseRestricted(where: string, raw: any): RestrictedConfig | undefined {
+    if (raw === undefined || raw === false) return undefined;
+    if (!isPlainObject(raw)) throw new ConfigError(`${where} must be an object with domains or checkUrl, or false`);
+    for (const key of Object.keys(raw))
+        if (!['domains', 'checkUrl', 'cacheMinutes'].includes(key)) throw new ConfigError(`${where}: unknown key ${key}`);
+    if (raw.domains === undefined && raw.checkUrl === undefined) throw new ConfigError(`${where} needs domains, checkUrl or both`);
+    const checkUrl = requireString(`${where}.checkUrl`, raw.checkUrl, true);
+    if (checkUrl) {
+        const names = [...checkUrl.matchAll(/\{([^{}]*)\}/g)].map(m => m[1]);
+        const unknown = names.find(n => !CHECK_PLACEHOLDERS.includes(n));
+        if (unknown !== undefined) throw new ConfigError(`${where}.checkUrl: unknown placeholder {${unknown}}, expected {${CHECK_PLACEHOLDERS.join('}, {')}}`);
+        // Without it, the answer would be the same for everybody.
+        if (!names.includes('profile')) throw new ConfigError(`${where}.checkUrl must contain {profile}, the domain to check`);
+        parseHttpUrl(`${where}.checkUrl`, checkUrl.replace(/\{\w+\}/g, 'x'));
+    } else if (raw.cacheMinutes !== undefined)
+        throw new ConfigError(`${where}.cacheMinutes is only for checkUrl`);
+    const cacheMinutes = raw.cacheMinutes ?? DEFAULT_CHECK_CACHE_MINUTES;
+    if (!Number.isInteger(cacheMinutes) || cacheMinutes < 1 || cacheMinutes > MAX_CHECK_CACHE_MINUTES)
+        throw new ConfigError(`${where}.cacheMinutes must be a whole number of minutes from 1 to ${MAX_CHECK_CACHE_MINUTES}`);
+    return { domains: parseModerators(`${where}.domains`, raw.domains), ...(checkUrl ? { checkUrl } : {}), cacheMinutes };
+}
+
 const PROXY_ADDITIONS: (keyof ProxyAdditions)[] = ['websub', 'comments', 'reactions', 'shares'];
 
 function parseProxy(id: string, raw: any, baseDir: string, baseUrl: string): SpaceConfig {
     const where = `proxy.${id}`;
-    const space = parseFeedSpace(where, id, raw, baseDir, ['source', 'pollMinutes', 'add']);
+    const space = parseFeedSpace(where, id, raw, baseDir, ['source', 'pollMinutes', 'add', 'restricted']);
     const sources = parseProxySources(`${where}.source`, raw.source);
+    const restricted = parseRestricted(`${where}.restricted`, raw.restricted);
     const addRaw = raw.add ?? {};
     if (!isPlainObject(addRaw)) throw new ConfigError(`${where}.add must be an object`);
     const add = {} as ProxyAdditions;
     for (const key of Object.keys(addRaw))
         if (!PROXY_ADDITIONS.includes(key as keyof ProxyAdditions)) throw new ConfigError(`${where}.add: unknown key ${key}`);
     for (const key of PROXY_ADDITIONS) {
-        add[key] = addRaw[key] ?? true;
+        // RFC-18: a restricted feed has no hub, whose subscribers would get the feed without proving who they are
+        add[key] = addRaw[key] ?? !(restricted && key == 'websub');
         if (typeof add[key] != 'boolean') throw new ConfigError(`${where}.add.${key} must be a boolean`);
     }
+    if (restricted && add.websub) throw new ConfigError(`${where}: a restricted proxy can't have a hub (add.websub)`);
+    // Only a domain can have access: its comments need the socialspec account.
+    if (restricted) space.comments.requireSocialSpec = true;
     if (!add.websub && (space.websubToken || raw.pollMinutes !== undefined))
         throw new ConfigError(`${where}: websubToken and pollMinutes need the hub (add.websub)`);
     if (space.websubToken && raw.pollMinutes !== undefined)
@@ -605,7 +651,7 @@ function parseProxy(id: string, raw: any, baseDir: string, baseUrl: string): Spa
     return {
         ...space,
         feeds: [...formats.map(f => proxyUrl(space.baseUrl ?? baseUrl, id, f)), ...formats.map(f => sources[f]!)],
-        proxy: { sources, ...(add.websub && !space.websubToken ? { pollMinutes: poll } : {}), add },
+        proxy: { sources, ...(add.websub && !space.websubToken ? { pollMinutes: poll } : {}), add, ...(restricted ? { restricted } : {}) },
     };
 }
 

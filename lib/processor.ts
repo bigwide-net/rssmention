@@ -10,6 +10,7 @@ import { log as rootLog } from './log';
 import { autoApproves, ModeratedSubmission, ModerationRating, rateSubmission } from './moderation';
 import { notifyPublished } from './notify';
 import { classifySubmission, matchReaction } from './reactions';
+import { hasAccess } from './restricted';
 import { cleanLine, httpUrl, MAX_FAILED_CONTENT_LENGTH, MAX_FAILURE_TEXT_LENGTH, MAX_NAME_LENGTH, quote, truncate } from './sanitize';
 import { time } from './server-common';
 import { count } from './stats';
@@ -246,6 +247,17 @@ function mentionModerationText(item: StoredItem, src: SourceItem): string {
     return [item.title, item.url, text.replace(/\s+/g, ' ').trim().substring(0, MENTION_MODERATION_TEXT)].filter(Boolean).join('\n\n');
 }
 
+// Whether the author of a valid submission has access to a restricted proxy. The host of the source is the author's domain.
+// Checked last (RFC-18): otherwise, anybody could find out who has access by sending in other people's feeds.
+async function checkAccess(space: SpaceConfig, source: string): Promise<Failure | undefined> {
+    try {
+        return await hasAccess(space, new URL(source).hostname) ? undefined
+            : { code: 'restricted', text: `Only some domains have access to ${space.name}` };
+    } catch (err: any) {
+        return { code: 'access-check-failed', text: err.message };
+    }
+}
+
 /**
  * Finds a post of a feedComments space in its feed (following pagination). The feeds are tried in order
  * until one can be read. Returns the post's feed item and the feed file, or a failure if the post does
@@ -253,17 +265,19 @@ function mentionModerationText(item: StoredItem, src: SourceItem): string {
  */
 export async function checkFeedPost(space: SpaceConfig, externalGuid: string): Promise<{ item: SourceItem, feed: SourceFeed } | { failure: Failure }> {
     let lastProblem = 'The feed could not be read';
+    // Anybody may see the failure: it must not tell where the source of a restricted proxy is.
+    const problem = (text: string) => { if (!space.proxy?.restricted) lastProblem = text; };
     for (const feedUrl of sourceFeeds(space)) {
         let feed;
         try {
             const res = await processorDeps.fetchFeed(feedUrl);
             if (res.status < 200 || res.status >= 300) {
-                lastProblem = `The feed ${feedUrl} returned HTTP ${res.status}`;
+                problem(`The feed ${feedUrl} returned HTTP ${res.status}`);
                 continue;
             }
             feed = parseFeed(res.body);
         } catch (err: any) {
-            lastProblem = `The feed ${feedUrl} could not be read: ${err.message}`;
+            problem(`The feed ${feedUrl} could not be read: ${err.message}`);
             continue;
         }
         const found = await searchPages(feedUrl, feed, f => f.items.find(i => i.guid == externalGuid));
@@ -612,6 +626,8 @@ async function processReaction(space: SpaceConfig, sub: Submission, src: SourceI
     const emoji = text ? matchReaction(space.reactions!, text) : undefined;
     if (text && !emoji)
         return fail({ code: 'reaction-not-allowed', text: `${quote(text)} is not a reaction of this feed: ${space.reactions!.join(' ')}` });
+    const denied = await checkAccess(space, sub.source);
+    if (denied) return fail(denied);
     const target = parentGuidOf(sub.guid)!;
     const source = new URL(sub.source).href;
     const rejected = await withGroupLock(space.path, async () => {
@@ -659,9 +675,9 @@ export async function processSubmission(submission: Submission): Promise<void> {
             ...(sub.key ? { encrypted: true } : {}),
         },
     };
-    // An unreadable source changes nothing: the version that waits in the moderation queue stays.
+    // An unreadable source changes nothing, nor does a failed access check: the version that waits in the moderation queue stays.
     const fail = async (failure: Failure, item = placeholder, unreadable = false) => {
-        if (sub.queued && !unreadable) await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == sub.guid));
+        if (sub.queued && !unreadable && failure.code != 'access-check-failed') await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == sub.guid));
         return recordFailure(space, item, sub.key ? privateFailure(failure) : failure);
     };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
@@ -736,6 +752,8 @@ export async function processSubmission(submission: Submission): Promise<void> {
         if (sub.queued && sub.mention && failure.code == 'mention-missing') return withdrawQueued(space, sub.guid);
         return fail(failure, item);
     }
+    const denied = await checkAccess(space, sub.source);
+    if (denied) return fail(denied, item);
     // A new comment that can't be added needs no moderation. With reactions, these checks weren't made on acceptance (RFC-16).
     const parent = parentGuidOf(sub.guid);
     const rejected = !sub.update && !sub.mention && parent ? await checkCommentAllowed(space, parent) : undefined;

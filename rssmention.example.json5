@@ -147,6 +147,12 @@
             //                                           // changes. Without, rssmention polls the source every pollMinutes
             // pollMinutes: 5, // without websubToken: how often the source is fetched to notify the hub's subscribers (1 to 1440)
             // add: { websub: true, comments: true, reactions: true, shares: true }, // what the proxy adds (default: all); comments, reactions or shares also add the submissions element
+            // restricted: { // optional: only these domains can read the feed and its comments, and comment (RFC-10 identity tokens). No hub then
+            //     domains: ["alice.example.com", "bob.example.net"], // and/or:
+            //     // asked for all other domains: 2xx allows, 4xx denies. {profile}: the domain, {feedName}: name, {proxyName}: the proxy id
+            //     checkUrl: "http://checker.example.com/isAllowed?domain={profile}&feed={feedName}&proxy={proxyName}&secret=supersecretcode",
+            //     cacheMinutes: 1, // how long its answers are cached (1 to 1440)
+            // },
             // baseUrl: "https://comments.news.example", // optional, also for feedComments: the entry's URLs on a host of its own (it must reach this service),
             //                                           // e.g. https://comments.news.example/proxy/news.xml. Default: the global baseUrl
         },

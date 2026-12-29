@@ -208,6 +208,60 @@ feed of its format. Its [hub](#websub) learns of changes in the feed from the pu
 `websubToken`, or, without, by fetching the source every `pollMinutes` (default 5) while the feed has
 subscribers. A new comment, reaction or mention changes the counts, and so the proxy's feed too.
 
+#### Restricted proxies
+
+With `restricted`, only some domains can read the proxied feed and its comments:
+
+```json5
+proxy: {
+    members: {
+        name: "Members' News",
+        adminToken: "…",
+        source: "https://cms.internal.example/k3y9x/feed.json",
+        restricted: {
+            domains: ["alice.example.com", "bob.example.net"], // these have access, and
+            checkUrl: "http://checker.example.com/isAllowed?domain={profile}&feed={feedName}&proxy={proxyName}&secret=supersecretcode", // those it allows
+            cacheMinutes: 5, // how long an answer of checkUrl is cached: 1 (default) to 1440
+        },
+    },
+},
+```
+
+A domain has access if it is in `domains`, or if `checkUrl` allows it. One of the two is enough, in the config as well.
+Domains match exactly: `example.com` doesn't include `www.example.com`. The entry's moderators have no access to the
+feeds unless they are listed too, but they can always read the moderation queue. `restricted: false` overrides a
+template (`proxy.default`).
+
+**The checker.** For a domain that isn't in `domains`, rssmention sends a `GET` to `checkUrl`, after replacing these
+placeholders with URL-encoded values:
+
+| Placeholder | |
+|---|---|
+| `{profile}` | the domain that wants access, e.g. `alice.example.com` (required) |
+| `{feedName}` | the entry's `name`, e.g. `Members' News` |
+| `{proxyName}` | the entry's id, e.g. `members` |
+
+A `2xx` status allows the domain, a `4xx` doesn't. Both are cached for `cacheMinutes`, in memory, so a domain that loses
+access can read the feed until then. Anything else (another status, redirects included, or no answer within 5 seconds)
+is an error: readers get `503`, nobody is let in, and the next request asks again. The checker may be on a private
+address. Its URL is hidden on the dashboard and never logged, as it may contain a secret.
+
+**Reading.** `/proxy/<id>.(json|xml)` and the replies feeds below `/comments/<id>` need an [RFC-10](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md)
+identity token, normally a read token: a feed reader that supports them offers to subscribe as the user's domain. Without a valid token,
+the answer is `401` (`WWW-Authenticate: Bearer identity="required"`), and `403` for a domain without access.
+
+**Commenting.** Comments, reactions and mentions are accepted from domains with access only; others fail with the code
+`restricted`, or with `access-check-failed` if the checker gave no answer. The domain is the host of the source, so
+comments always need the `socialspec` account (`requireSocialSpec`). With `allowDelete`, authors who lost access can still delete their comments.
+
+As [RFC-18](https://github.com/bigwide-net/RFCs/blob/main/RFC-18-Restricted-Feeds.md) requires of restricted feeds, there is no WebSub hub
+(`add.websub` is `false`, and the source's hubs are removed), and rssmention sends no [mentions](#mentions-sent-rfc-11) for the comments.
+
+**What stays public:** the source, if others can reach it (keep its URL secret or its server private; rssmention doesn't
+show the URL, but links inside the source, e.g. to its archives, stay as they are), images and other media, the `submissions` element with the comment rules, the
+terms of service, and the status page of a submission for those who know its URL. Comments are also in their authors'
+own feeds, unless they are [encrypted](#encrypted-submissions).
+
 ### Reactions
 
 Groups and feeds can take emoji reactions to posts and comments
@@ -597,7 +651,7 @@ Feed comments, below `/comments/<feed>`:
 | `POST /websub/publish` | the publisher says that the feed changed (`Authorization: Bearer <websubToken>`, optional `hub.url`) |
 
 [Proxies](#proxies) have these endpoints too, and serve their feed at `GET /proxy/<id>.(json|xml)`: the feed of
-that format, with its comments and hub added.
+that format, with its comments and hub added. Those of [restricted proxies](#restricted-proxies) need an identity token.
 
 Both:
 

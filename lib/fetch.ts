@@ -44,6 +44,8 @@ export interface HttpRequestOptions {
     body?: string;
     maxBytes?: number;
     timeoutMs?: number;
+    // for URLs from the config only: private addresses are allowed
+    allowPrivate?: boolean;
 }
 
 export interface HttpResponse {
@@ -57,19 +59,20 @@ const USER_AGENT = 'rssmention/1.0 (+https://rssmention.bigwide.net/)';
 
 /**
  * One HTTP request without following redirects, to a public address only (unless private targets are
- * allowed), with a size limit on the response body and a timeout.
+ * allowed, for all requests or this one), with a size limit on the response body and a timeout.
  */
 export function httpRequest(url: URL, options: HttpRequestOptions = {}): Promise<HttpResponse> {
     const maxBytes = options.maxBytes ?? MAX_FEED_BYTES;
     const timeout = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+    const anyAddress = options.allowPrivate || allowPrivate();
     // IP-literal hosts never reach safeLookup, so private ones are refused here.
-    const problem = checkTargetUrl(url.href, allowPrivate());
+    const problem = checkTargetUrl(url.href, anyAddress);
     if (problem) return Promise.reject(new FetchError(problem.message));
     return new Promise((resolve, reject) => {
         const client = url.protocol == 'https:' ? https : http;
         const req = client.request(url, {
             method: options.method ?? 'GET',
-            lookup: allowPrivate() ? undefined : (safeLookup as any),
+            lookup: anyAddress ? undefined : (safeLookup as any),
             timeout,
             headers: { 'User-Agent': USER_AGENT, ...options.headers },
         }, res => {

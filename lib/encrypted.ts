@@ -70,7 +70,7 @@ export async function decryptSource(body: string, key?: string): Promise<string>
 const PLAIN_FAILURES = new Set([
     'source-key-missing', 'encryption-unsupported', 'decryption-failed', 'fetch-failed', 'item-not-found', 'ambiguous-source',
     'in-reply-to-missing', 'socialspec-missing', 'title-required', 'title-not-allowed', 'title-too-long', 'empty-content', 'too-short', 'too-long',
-    'edit-not-allowed', 'target-gone', 'comments-disabled', 'max-depth', 'comment-limit',
+    'edit-not-allowed', 'target-gone', 'comments-disabled', 'max-depth', 'comment-limit', 'restricted', 'access-check-failed',
 ]);
 const PRIVATE_TEXTS: Record<string, string> = {
     'invalid-feed': 'The decrypted source is not a valid feed',

@@ -1,7 +1,8 @@
-// Public feeds: posts (current and archives) and comments, each as JSON Feed and RSS.
+// The feeds: posts (current and archives) and comments, each as JSON Feed and RSS. All are public, except those of
+// restricted proxies.
 import { getConfig, isModerator, SpaceConfig } from '../lib/config';
-import { bearerToken, verifyIdentityToken } from '../lib/identity';
-import { NotFoundError } from '../lib/exceptions';
+import { bearerToken, IdentityError, verifyIdentityToken } from '../lib/identity';
+import { HttpError, NotFoundError } from '../lib/exceptions';
 import { externalPostGuid, postGuidOf } from '../lib/ids';
 import { LogContext } from '../lib/log';
 import { FeedView, ItemView, renderJson, renderRss, renderSubmissionsXml, submissionsJson } from '../lib/render';
@@ -9,8 +10,9 @@ import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, chec
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, shareCount, StoredItem } from '../lib/storage';
 import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, mentionUrl, parentRef, postsFeedUrl, proxyFeedUrl, spaceOrigins } from '../lib/urls';
-import { hasSubmissions, proxiedFeed, proxyHub } from '../lib/proxy';
+import { hasSubmissions, proxiedFeed, ProxyError, proxyHub } from '../lib/proxy';
 import { orderedCounts } from '../lib/reactions';
+import { hasAccess } from '../lib/restricted';
 import { hubLinks, hubUrl } from '../lib/websub';
 import { getSpace } from './mention';
 
@@ -182,9 +184,38 @@ function getFeedSpace(event: IncomingHttpRequest): SpaceConfig {
     return space;
 }
 
+type FeedHandler = (log: LogContext, event: IncomingHttpRequest) => Promise<RawResponse>;
+
+const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+
+/**
+ * A feed of a feed space that only some domains may read if the space is a restricted proxy (lib/restricted.ts): 401 without a
+ * valid RFC-10 identity token, 403 for a domain without access. That is checked before anything else, so that nobody else
+ * learns what exists.
+ */
+const withAccess = (handler: FeedHandler): FeedHandler => async (log, event) => {
+    const space = getFeedSpace(event);
+    if (!space.proxy?.restricted) return handler(log, event);
+    event.responseHeaders = { ...event.responseHeaders, ...PRIVATE_HEADERS };
+    try {
+        const token = bearerToken(event.headers);
+        if (!token)
+            throw new IdentityError(401, `Only some domains can read ${space.name}. `
+                + 'Use a feed reader that supports identity tokens (RFC-10), and subscribe as yourself.', undefined, space.name);
+        const { host } = await verifyIdentityToken(token, spaceOrigins(getConfig(), space), true);
+        if (!await hasAccess(space, host)) throw new HttpError('Forbidden', 403, `@${host} has no access to ${space.name}`);
+        return await handler(log, event);
+    } catch (err) {
+        // The message names the source, which readers could fetch themselves. The dashboard shows it.
+        const error = err instanceof ProxyError ? new ProxyError('The source of this feed could not be read') : err;
+        if (error instanceof HttpError) error.headers = { ...error.headers, ...PRIVATE_HEADERS };
+        throw error;
+    }
+};
+
 // GET /comments/:feed/post/<guid>.(json|xml)[?show=all|comments|mentions]: the comments and mentions of a
 // post of the feed, by the post's own guid. An empty feed before the first reply.
-export async function feedPostRepliesHandler(_log: LogContext, event: IncomingHttpRequest) {
+export const feedPostRepliesHandler = withAccess(async (_log, event) => {
     const space = getFeedSpace(event);
     const show = checkEnum(event.queryStringParameters.show, 'show', SHOW_VALUES, 'all');
     const { base, format } = checkFeedFile(event.pathParameters.file, 'feed');
@@ -192,10 +223,10 @@ export async function feedPostRepliesHandler(_log: LogContext, event: IncomingHt
     const postGuid = externalPostGuid(space.id, external);
     const meta = await readPostMeta(space.path, postGuid);
     return repliesFeed(event, format, space, postGuid, postGuid, meta, show, external);
-}
+});
 
 // GET /comments/:feed/comment/<comment guid>.(json|xml): the replies to a comment.
-export async function feedCommentRepliesHandler(_log: LogContext, event: IncomingHttpRequest) {
+export const feedCommentRepliesHandler = withAccess(async (_log, event) => {
     const space = getFeedSpace(event);
     const { base, format } = checkFeedFile(event.pathParameters.file, 'feed');
     const guid = checkCommentGuid(base, 'comment');
@@ -203,14 +234,14 @@ export async function feedCommentRepliesHandler(_log: LogContext, event: Incomin
     const meta = await readPostMeta(space.path, postGuid);
     if (!meta) throw new NotFoundError('Unknown comment');
     return repliesFeed(event, format, space, postGuid, guid, meta, 'comments', meta.external);
-}
+});
 
 /**
  * GET /proxy/:feed.(json|xml): the feed of a proxy, fetched from its source of that format, with its
  * comments and hub added (lib/proxy.ts). 502 if the source can't be read.
  */
 export function proxyFeedHandler(format: FeedFormat) {
-    return async (_log: LogContext, event: IncomingHttpRequest) => {
+    return withAccess(async (_log, event) => {
         const config = getConfig();
         const space = getFeedSpace(event);
         if (!space.proxy?.sources[format]) throw new NotFoundError(`This feed has no proxied ${format == 'json' ? 'JSON Feed' : 'RSS feed'}`);
@@ -222,7 +253,7 @@ export function proxyFeedHandler(format: FeedFormat) {
         ];
         event.responseHeaders = { ...event.responseHeaders, ...FEED_HEADERS, ...links.length ? { Link: links.join(', ') } : {} };
         return new RawResponse(body, CONTENT_TYPES[format]);
-    };
+    });
 }
 
 // GET /groups/:group/submissions.(json|xml) and /comments/:feed/submissions.(json|xml): the submissions
