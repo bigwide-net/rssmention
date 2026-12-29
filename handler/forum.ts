@@ -1,9 +1,10 @@
 // The forums (config.forums): groups as the boards of a site, each forum on a host of its own. The request's
-// host picks the forum. /.well-known/host-meta.json describes it with the site properties of RFC-15 (profile type
-// `forum`) and lists its boards (RFC-15 feed links): the feeds of its groups and feeds on other servers, so that
-// clients find all of them from the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar,
-// /banner.<ext> its banner and /.well-known/about.md its profile, and RFC-15 links name the web pages and profiles
-// it wants visitors to find. With config.ui, the host also serves the web interface, rssmention-ui, at / and /p/*.
+// host picks the forum. /.well-known/host-meta.json describes it with the site properties of Site Profiles (profile
+// type `forum`) and lists its boards (Site Profiles feed links): the feeds of its groups and feeds on other servers, so
+// that clients find all of them from the domain alone. Optionally, /index.md is its home page, /icon.<ext> its avatar,
+// /banner.<ext> its banner and /.well-known/about.md its profile, and Site Profiles links name the web pages and
+// profiles it wants visitors to find. With config.ui, the host also serves the web interface, rssmention-ui, at / and
+// /p/*.
 import { ForumConfig, forumHost, getConfig, ImageFile, SpaceConfig, UiConfig } from '../lib/config';
 import { NotFoundError } from '../lib/exceptions';
 import { LogContext } from '../lib/log';
@@ -13,16 +14,16 @@ import { getSpace } from './mention';
 
 export const NS = 'https://bigwide.net/ns/';
 export const FEED_REL = NS + 'feed';
-// The site's pages (RFC-15; formerly webpup-pages).
+// The site's pages (Site Profiles; formerly webpup-pages).
 export const PAGES_REL = NS + 'pages';
-// The places the site wants its visitors to find (RFC-15 "Links"): web pages and the profiles of other domains.
+// The places the site wants its visitors to find (Site Profiles "Links"): web pages and the profiles of other domains.
 export const WEB_LINK_REL = NS + 'web-link';
 export const PROFILE_LINK_REL = NS + 'profile-link';
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
 export const ACCESS_PROP = NS + 'access';
-// What kind of site the host is (RFC-15 "Profile types"): a forum's is `forum`.
+// What kind of site the host is (Site Profiles "Profile types"): a forum's is `forum`.
 export const PROFILE_TYPE_PROP = NS + 'profile-type';
-// Who may post to a feed, and how (RFC-4 "Announcing in host-meta.json").
+// Who may post to a feed, and how (Feed Submissions "Announcing in host-meta.json").
 const POSTING_PROP = NS + 'posting';
 const POSTING_VIA_PROP = NS + 'posting-via';
 
@@ -83,8 +84,8 @@ function setFileHeaders(event: IncomingHttpRequest) {
 }
 
 /** The forum's host-meta.json; `origin` is where its files are (its host). It lists its boards in their order:
- *  the groups' posts feeds, with who may post (RFC-4 `posting`), and feeds on other servers; then, as RFC-10
- *  `restricted` feeds, the groups' moderation queues and the combined queue. */
+ *  the groups' posts feeds, with who may post (Feed Submissions `posting`), and feeds on other servers; then, as
+ *  Restricted Feeds `restricted` feeds, the groups' moderation queues and the combined queue. */
 export function hostMeta(forum: ForumConfig, origin: string) {
     const config = getConfig();
     const properties: Record<string, string> = { [PROFILE_TYPE_PROP]: 'forum', [NS + 'title']: forum.name };
@@ -96,7 +97,8 @@ export function hostMeta(forum: ForumConfig, origin: string) {
     const titleOf = (group: SpaceConfig) => forum.boards.find(b => 'group' in b && b.group == group.id)?.title ?? group.name;
     const feed = (href: string, title: string, props?: Record<string, string>, type = 'application/feed+json') =>
         ({ rel: FEED_REL, type, href, titles: { default: title }, ...props && { properties: props } });
-    // Who may post, by RFC-4 submissions: everybody, or only some (for groups: their moderators, RFC-4 restricted).
+    // Who may post, by submissions: everybody, or only some (for groups: their moderators, Feed Submissions
+    // restricted).
     const postingProps = (posting?: 'open' | 'restricted') => posting && { [POSTING_PROP]: posting, [POSTING_VIA_PROP]: 'feed-submissions' };
     const posting = (group: SpaceConfig) => group.acceptPosts ? group.posts.restricted ? 'restricted' : 'open' : undefined;
     const links: object[] = forum.boards.map(board => {
@@ -104,7 +106,7 @@ export function hostMeta(forum: ForumConfig, origin: string) {
         const group = config.groups[board.group];
         return feed(postsFeedUrl(config, group, 'json'), titleOf(group), postingProps(posting(group)));
     });
-    // The moderation queues, for moderators only (RFC-10 `restricted`): each group's, and the combined one.
+    // The moderation queues, for moderators only (Restricted Feeds `restricted`): each group's, and the combined one.
     const restricted = { [ACCESS_PROP]: 'restricted' };
     links.push(...groups.map(group => feed(queueUrl(config, group), `${titleOf(group)}: moderation queue`, restricted)),
         feed(combinedQueueUrl(config), 'All moderation queues', restricted));
@@ -122,7 +124,7 @@ export async function hostMetaHandler(_log: LogContext, event: IncomingHttpReque
     return body;
 }
 
-// GET /.well-known/about.md: the forum's profile (AboutSpec, RFC-6), if configured.
+// GET /.well-known/about.md: the forum's profile (AboutSpec, PUPS), if configured.
 export async function forumAboutHandler(_log: LogContext, event: IncomingHttpRequest) {
     const { about } = getForum(event).forum;
     if (about === undefined) throw new NotFoundError('The forum has no about.md');

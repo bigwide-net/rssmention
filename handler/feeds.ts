@@ -40,7 +40,7 @@ function getGroup(event: IncomingHttpRequest): SpaceConfig {
     return space;
 }
 
-// The RFC-16 counts of a post or comment, in the order of the space's reactions.
+// The reaction counts of a post or comment, in the order of the space's reactions.
 const reactionCounts = (space: SpaceConfig, meta: PostMeta | undefined, guid: string) => orderedCounts(space.reactions, meta?.reactions?.[guid]);
 
 async function postViews(group: SpaceConfig, items: StoredItem[]): Promise<ItemView[]> {
@@ -79,8 +79,9 @@ export async function postsFeedView(group: SpaceConfig): Promise<FeedView> {
 }
 
 /**
- * GET /groups/:group/posts.(json|xml). With restricted posts (RFC-4), the feed takes an optional identity token
- * (RFC-10 `optional`): a reader that sends a read token gets the posts policy only if its domain may post.
+ * GET /groups/:group/posts.(json|xml). With restricted posts (Feed Submissions), the feed takes an optional identity
+ * token (Restricted Feeds `optional`): a reader that sends a read token gets the posts policy only if its domain may
+ * post.
  */
 export function postsFeedHandler(format: FeedFormat) {
     return async (_log: LogContext, event: IncomingHttpRequest) => {
@@ -101,7 +102,7 @@ export function postsFeedHandler(format: FeedFormat) {
     };
 }
 
-// GET /groups/:group/archive/posts.<number>.(json|xml): an RFC-13 archive of the posts feed.
+// GET /groups/:group/archive/posts.<number>.(json|xml): a JSON Feed archive of the posts feed.
 export async function archiveFeedHandler(_log: LogContext, event: IncomingHttpRequest) {
     const config = getConfig();
     const group = getGroup(event);
@@ -140,7 +141,8 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
     if (!parent && (parentGuid != postGuid || space.type == 'group')) throw new NotFoundError(parentGuid == postGuid ? 'Unknown post' : 'Unknown comment');
 
     const what = parent?.title ? `"${parent.title}"` : parentGuid == postGuid ? 'a post' : 'a comment';
-    // RFC-4: the feed's title for comments on a post, the parent's own title (if any) for replies to a comment.
+    // Feed Submissions: the feed's title for comments on a post, the parent's own title (if any) for replies to a
+    // comment.
     const feedTitle = parentGuid == postGuid ? space.name : parent?.title;
     const inReplyTo = (f: FeedFormat) => ({ value: parentRef(config, space, parentGuid, f, external, meta?.archive), ...(feedTitle ? { feedTitle } : {}) });
     const comments = meta && show != 'mentions' ? await readComments(space.path, parentGuid) : [];
@@ -160,7 +162,7 @@ async function repliesFeed(event: IncomingHttpRequest, format: FeedFormat, space
         title: `${space.name}: ${show == 'mentions' ? 'mentions of' : 'replies to'} ${what}`,
         description: space.topic,
         url: f => commentsFeedUrl(config, space, parentGuid, f, external) + query,
-        // RFC-16: the counts of a post in a feed that the server doesn't write are on its comment feed
+        // The Reactions RFC: the counts of a post in a feed that the server doesn't write are on its comment feed
         ...(parentGuid == postGuid && space.type == 'feed' ? { reactions: reactionCounts(space, meta, postGuid), shares: shareCount(meta) } : {}),
         items,
     });
@@ -190,7 +192,7 @@ const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store', Vary: 'Authoriza
 
 /**
  * A feed of a feed space that only some domains may read if the space is a restricted proxy (lib/restricted.ts): 401 without a
- * valid RFC-10 identity token, 403 for a domain without access. That is checked before anything else, so that nobody else
+ * valid identity token, 403 for a domain without access. That is checked before anything else, so that nobody else
  * learns what exists.
  */
 const withAccess = (handler: FeedHandler): FeedHandler => async (log, event) => {
@@ -201,7 +203,7 @@ const withAccess = (handler: FeedHandler): FeedHandler => async (log, event) => 
         const token = bearerToken(event.headers);
         if (!token)
             throw new IdentityError(401, `Only some domains can read ${space.name}. `
-                + 'Use a feed reader that supports identity tokens (RFC-10), and subscribe as yourself.', undefined, space.name);
+                + 'Use a feed reader that supports identity tokens, and subscribe as yourself.', undefined, space.name);
         const { host } = await verifyIdentityToken(token, spaceOrigins(getConfig(), space), true);
         if (!await hasAccess(space, host)) throw new HttpError('Forbidden', 403, `@${host} has no access to ${space.name}`);
         return await handler(log, event);

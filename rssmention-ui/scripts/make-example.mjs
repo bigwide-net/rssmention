@@ -1,5 +1,5 @@
 // Writes an example forum into example/, as rssmention serves it: /.well-known/host-meta.json with three
-// boards, the home page and a page, the avatar, and for each board its posts feed, RFC-13 archives and
+// boards, the home page and a page, the avatar, and for each board its posts feed, JSON Feed archives and
 // the replies feeds of its posts and comments (with _source.comments, _submissions, _commenting, _reactions).
 // URLs use https://forum.example, which the dev server (scripts/serve.mjs) replaces with its origin.
 //
@@ -12,9 +12,9 @@ const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(dir, 'example');
 const BASE = 'https://forum.example';
 const NS = 'https://bigwide.net/ns/';
-const RSSMENTION_NS = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md';
-const SOURCE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md';
-const ARCHIVE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md';
+const RSSMENTION_NS = 'https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md';
+const SOURCE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Source.md';
+const ARCHIVE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md';
 const ARCHIVE_SIZE = 5;
 const FEED_FILE_SIZE = 5;
 
@@ -32,7 +32,7 @@ const chars = (alphabet, n) => Array.from({ length: n }, () => alphabet[rand(alp
 const postGuid = () => chars('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz', 10);
 const commentGuid = parent => `${parent}-${chars('0123456789abcdefghijklmnopqrstuvwxyz', 5)}`;
 
-// RFC-16 counts for some items, with a generator of their own, so that the ids stay as they are.
+// reaction counts for some items, with a generator of their own, so that the ids stay as they are.
 let reactionSeed = 7;
 const reactionRand = n => (reactionSeed = (reactionSeed * 1103515245 + 12345) % 2147483648) % n;
 function reactions(board) {

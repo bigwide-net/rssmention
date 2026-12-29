@@ -22,18 +22,18 @@ export interface SubmissionRules {
     allowTables: boolean;
     allowLists: boolean;
     allowHeadlines: boolean;
-    // RFC-17 sharing cards (share, quote and link cards of other posts), with their own elements.
+    // sharing cards (share, quote and link cards of other posts), with their own elements.
     allowCards: boolean;
     requireSocialSpec: boolean;
     title: TitleRule;
     allowEdit: boolean;
     allowDelete: boolean;
-    // posts of groups only: only the group's moderators (and the global ones) may post (RFC-4 restricted).
+    // posts of groups only: only the group's moderators (and the global ones) may post (Feed Submissions restricted).
     restricted?: boolean;
 }
 
 export interface CommentRules extends SubmissionRules {
-    // Max comments on one post, on all levels (RFC-4 commentLimit).
+    // Max comments on one post, on all levels (Feed Submissions commentLimit).
     commentLimit: number;
     // Max nesting level of comments. 1 = only replies to posts.
     maxDepth: number;
@@ -60,7 +60,7 @@ export interface ModerationConfig {
     autoApproveAbove: number;
     // ai: the space's own criteria, added to the general rules
     criteria: string;
-    // ai: the model rates encrypted submissions (RFC-19) too; otherwise they wait in the queue
+    // ai: the model rates encrypted submissions too; otherwise they wait in the queue
     encrypted: boolean;
     // ai: thousands of tokens per day (UTC) that the model may use for the space; then submissions wait
     dailyTokens: number;
@@ -100,7 +100,8 @@ export interface SpaceConfig {
     acceptMentions: boolean;
     posts: SubmissionRules;
     comments: CommentRules;
-    // RFC-16: the emoji that readers may react with to posts and comments (submissionRules.reactions), in order.
+    // The Reactions RFC: the emoji that readers may react with to posts and comments (submissionRules.reactions), in
+    // order.
     // Without, the space takes no reactions.
     reactions?: string[];
     // feeds only: the URLs of the feed whose posts accept comments, e.g. its RSS and JSON versions.
@@ -112,7 +113,7 @@ export interface SpaceConfig {
     // proxies only (config `proxy`): rssmention serves the feed itself, with its comments and hub added.
     proxy?: ProxyConfig;
     moderation: ModerationConfig;
-    // Hosts of the domains that may moderate the space (RFC-10 identity tokens), besides the global ones.
+    // Hosts of the domains that may moderate the space (identity tokens), besides the global ones.
     moderators: string[];
     // groups only: the icon of the group's feeds, served at /groups/<id>/icon.<ext>. Without, the feeds have
     // the avatar of the group's forum.
@@ -138,7 +139,7 @@ export interface ProxyConfig {
 
 /** Who has access to a restricted proxy: the `domains`, and those that the checker at `checkUrl` allows. */
 export interface RestrictedConfig {
-    // hosts, as RFC-10 identity tokens name them
+    // hosts, as identity tokens name them
     domains: string[];
     // a URL template with {profile} (the domain that asks), {feedName} (the entry's name) and {proxyName} (its id)
     checkUrl?: string;
@@ -152,14 +153,14 @@ export const MAX_CHECK_CACHE_MINUTES = 24 * 60;
 export interface ProxyAdditions {
     // the hub (/comments/<id>/websub) and the proxy URL as the feed's self link, replacing the source's
     websub: boolean;
-    // comments, reactions and shares each also add the submissions element (RFC-4) with the comment endpoint, and
-    // in RSS a webmention link to the mention endpoint if the feed takes mentions and has none
+    // comments, reactions and shares each also add the submissions element (Feed Submissions) with the comment
+    // endpoint, and in RSS a webmention link to the mention endpoint if the feed takes mentions and has none
     // each post's replies feed with its comment count (source:comments, _source.comments), and allowComments: false
     // for posts that the admin closed
     comments: boolean;
-    // each post's RFC-16 reaction counts, with submissionRules.reactions
+    // each post's reaction counts, with submissionRules.reactions
     reactions: boolean;
-    // each post's RFC-17 share count (its mentions), with submissionRules.mentions
+    // each post's share count (its mentions), with submissionRules.mentions
     shares: boolean;
 }
 
@@ -185,11 +186,11 @@ export interface ForumConfig {
     description?: string;
     // served at /icon.<ext>
     avatar?: ImageFile;
-    // a wide image (RFC-15: 5:1, at least 2500 × 500 pixels), served at /banner.<ext>
+    // a wide image (Site Profiles: 5:1, at least 2500 × 500 pixels), served at /banner.<ext>
     banner?: ImageFile;
     // Markdown, served at /index.md
     homepage?: string;
-    // Markdown, served at /.well-known/about.md: the site's profile (AboutSpec, RFC-6)
+    // Markdown, served at /.well-known/about.md: the site's profile (AboutSpec, PUPS)
     about?: string;
     // the boards in the order they appear: the forum's groups and feeds on other servers
     boards: ForumBoard[];
@@ -197,11 +198,11 @@ export interface ForumConfig {
     groups: string[];
     // CSS served at /theme.css with the web interface (config.ui), e.g. a theme of rssmention-ui
     theme?: string;
-    // the places the forum wants its visitors to find (RFC-15 links), in their order
+    // the places the forum wants its visitors to find (Site Profiles links), in their order
     links: ForumLink[];
 }
 
-/** A link of a forum's profile (RFC-15 "Links"): a web page (`web-link`) or the profile of another domain
+/** A link of a forum's profile (Site Profiles "Links"): a web page (`web-link`) or the profile of another domain
  *  (`profile-link`, href `https://<domain>/`), with an optional label. */
 export interface ForumLink {
     kind: 'web' | 'profile';
@@ -218,7 +219,7 @@ export interface ExternalBoard {
     title: string;
     // the link's media type, from `format` (json, rss, atom), else the URL's extension
     type: string;
-    // who may post to it, if it is a group (RFC-4 `posting`, by feed submissions)
+    // who may post to it, if it is a group (Feed Submissions `posting`, by feed submissions)
     posting?: 'open' | 'restricted';
 }
 
@@ -280,9 +281,9 @@ export interface Config {
     // Public URL of this service, without trailing slash. All feed URLs and targets are built from it.
     baseUrl: string;
     varDir: string;
-    // Send RFC-11 mentions for republished posts and comments (default true).
+    // Send mentions for republished posts and comments (default true).
     sendMentions: boolean;
-    // Hosts of the domains that may moderate every group and feed (RFC-10 identity tokens).
+    // Hosts of the domains that may moderate every group and feed (identity tokens).
     moderators: string[];
     groups: Record<string, SpaceConfig>;
     // the entries of feedComments and of proxy (with `proxy`), which share the ids below /comments
@@ -370,7 +371,7 @@ function checkId(where: string, id: string, what: string) {
 }
 
 // submissionRules.reactions: a string of emoji; empty or false for none (e.g. to override a template). The comments of a
-// space with reactions need at least 2 characters (RFC-16).
+// space with reactions need at least 2 characters (Reactions).
 function parseReactionRules(where: string, raw: any, comments: CommentRules): { reactions?: string[] } {
     if (raw === undefined || raw === false) return {};
     if (typeof raw != 'string') throw new ConfigError(`${where} must be a string of emoji, e.g. "👍❤️😂"`);
@@ -388,7 +389,7 @@ function checkMinMax(where: string, type: string, r: SubmissionRules) {
 
 /**
  * A moderator id: a domain, as `tim.example.com`, `@tim.example.com` or `https://tim.example.com/`. Returns
- * its host, lower-case and in ASCII form, as RFC-10 identity tokens name it in `sub`.
+ * its host, lower-case and in ASCII form, as identity tokens name it in `sub`.
  */
 export function moderatorHost(id: string): string | undefined {
     const host = id.trim().replace(/^@/, '').replace(/^https:\/\//i, '').replace(/\/$/, '');
@@ -510,7 +511,7 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     if ('restricted' in general || 'restricted' in comments)
         throw new ConfigError(`${where}: restricted is only allowed in submissionRules.posts`);
     const postRules: SubmissionRules = { ...GENERAL_DEFAULTS, ...general, ...posts };
-    // Only a domain can be a moderator: restricted posts need the socialspec account (RFC-4).
+    // Only a domain can be a moderator: restricted posts need the socialspec account (Feed Submissions).
     if (postRules.restricted) postRules.requireSocialSpec = true;
     else delete postRules.restricted;
     const commentRules = { ...GENERAL_DEFAULTS, ...COMMENT_DEFAULTS, ...general, ...comments } as CommentRules;
@@ -633,7 +634,8 @@ function parseProxy(id: string, raw: any, baseDir: string, baseUrl: string): Spa
     for (const key of Object.keys(addRaw))
         if (!PROXY_ADDITIONS.includes(key as keyof ProxyAdditions)) throw new ConfigError(`${where}.add: unknown key ${key}`);
     for (const key of PROXY_ADDITIONS) {
-        // RFC-18: a restricted feed has no hub, whose subscribers would get the feed without proving who they are
+        // Restricted Feeds: a restricted feed has no hub, whose subscribers would get the feed without proving who they
+        // are
         add[key] = addRaw[key] ?? !(restricted && key == 'websub');
         if (typeof add[key] != 'boolean') throw new ConfigError(`${where}.add.${key} must be a boolean`);
     }
@@ -782,7 +784,8 @@ function parseForumLinks(where: string, raw: any): ForumLink[] {
         if (!domain || domain == '*') throw new ConfigError(`${at}.profile must be a domain, e.g. "example.com"`);
         return { kind: 'profile', href: `https://${domain}/`, ...(title ? { title } : {}) };
     });
-    // RFC-15: each URL once, and each domain once; a web page may be at the root of a domain that is also a profile link
+    // Site Profiles: each URL once, and each domain once; a web page may be at the root of a domain that is also a
+    // profile link
     links.forEach((l, i) => {
         if (links.findIndex(o => o.kind == l.kind && o.href == l.href) != i)
             throw new ConfigError(`${where}: ${l.kind == 'web' ? l.href : l.href.slice(8, -1)} is listed twice`);

@@ -3,8 +3,8 @@
     port: 3040,                                   // RSSMENTION_PORT overrides
     baseUrl: "https://rssmention.twowavesandadot.blog", // public URL of this service; RSSMENTION_BASE_URL overrides
     // varDir: "./var",                           // RSSMENTION_VAR overrides
-    // sendMentions: true,                        // send RFC-11 mentions for republished posts and comments
-    moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (RFC-10 identities: domains)
+    // sendMentions: true,                        // send mentions for republished posts and comments
+    moderators: ["twowavesandadot.blog"],         // may moderate all groups and feeds (identities: domains)
     // websub: {                                  // the WebSub hub of the posts feeds, at /websub (false: none)
     //     maxSubscribers: 1000,                  // subscriptions over all feeds, at most
     //     trustedDomains: ["feedly.com", "inoreader.com", "downread.com"], // cloud readers accepted beyond that (default: the big ones)
@@ -24,7 +24,7 @@
                 fallbackModels: ["deepseek/deepseek-v4.1-flash-1017"], // asked in turn when the model fails, e.g. under load (default)
                 autoApproveAbove: 0.9, // default 0.9
                 dailyTokens: 500, // thousands of tokens per day (UTC) for each group; then submissions wait (default 500)
-                encrypted: false, // ai: the model may see submissions that were sent encrypted (RFC-19) too; otherwise they wait for a moderator (default false)
+                encrypted: false, // ai: the model may see submissions that were sent encrypted (Encrypted Submissions) too; otherwise they wait for a moderator (default false)
                 review: true, // auto, ai: what is published without a moderator also appears in the queue (default false)
             },
             submissionRules: {
@@ -40,7 +40,7 @@
                     allowTables: false,
                     allowLists: false,
                     allowHeadlines: false,
-                    allowCards: false, // RFC-17 share, quote and link cards of other posts (default false)
+                    allowCards: false, // share, quote and link cards of other posts (default false)
                     requireSocialSpec: true, // the socialspec account must have the host name of the source feed
                     title: 'allowed', // allowed | required | none
                     allowEdit: false, // re-sending a webmention updates the item
@@ -57,7 +57,7 @@
                     commentLimit: 1000, // max comments per post, all levels (default 1000)
                     maxDepth: 5, // max nesting level (at most 32)
                 },
-                reactions: "👍❤️😂", // optional: RFC-16 emoji reactions to posts and comments, at most 20. Raises minLength of comments to 2
+                reactions: "👍❤️😂", // optional: emoji reactions to posts and comments, at most 20. Raises minLength of comments to 2
             },
         },
         twowaves: { // this is the group id in URLs
@@ -99,7 +99,7 @@
             // homepage: "forum/index.md", // optional Markdown, relative to this file: served at /index.md
             // theme: "rssmention-ui/themes/paper.css", // optional, with ui: the web interface's theme, relative to this file
             groups: ["twowaves", "announcements"], // the boards in their order (default: all groups, in config order)
-            // links: [ // optional: shown below the summary (RFC-15 links), in this order
+            // links: [ // optional: shown below the summary (Site Profiles links), in this order
             //     { profile: "twowavesandadot.blog", title: "Run by" }, // another domain's profile; title: a label in front of the domain
             //     { url: "https://twowavesandadot.blog/rules.html", title: "Rules" }, // a web page; title: the link's text (default: the URL)
             // ],
@@ -147,7 +147,7 @@
             //                                           // changes. Without, rssmention polls the source every pollMinutes
             // pollMinutes: 5, // without websubToken: how often the source is fetched to notify the hub's subscribers (1 to 1440)
             // add: { websub: true, comments: true, reactions: true, shares: true }, // what the proxy adds (default: all); comments, reactions or shares also add the submissions element
-            // restricted: { // optional: only these domains can read the feed and its comments, and comment (RFC-10 identity tokens). No hub then
+            // restricted: { // optional: only these domains can read the feed and its comments, and comment (identity tokens). No hub then
             //     domains: ["alice.example.com", "bob.example.net"], // and/or:
             //     // asked for all other domains: 2xx allows, 4xx denies. {profile}: the domain, {feedName}: name, {proxyName}: the proxy id
             //     checkUrl: "http://checker.example.com/isAllowed?domain={profile}&feed={feedName}&proxy={proxyName}&secret=supersecretcode",

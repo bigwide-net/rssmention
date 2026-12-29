@@ -107,7 +107,7 @@ const repliesLabel = (n: number) => n == 1 ? '1 reply' : `${n.toLocaleString()} 
 
 /**
  * The comment's body: its Markdown, else its HTML, both rendered as DOM only (untrusted). Bare URLs in the Markdown
- * become links only if `linkify`: the server checked the Markdown without (RFC-5 urlAutoLinking).
+ * become links only if `linkify`: the server checked the Markdown without (Comment HTML urlAutoLinking).
  */
 function commentBody(item: JsonFeedItem, base: string, linkify: boolean): HTMLElement {
     const markdown = str(item._source?.markdown);

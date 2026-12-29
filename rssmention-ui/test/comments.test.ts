@@ -138,7 +138,7 @@ describe('rendering', () => {
         expect(el.querySelector('.fb-comment-actions')).toBeNull();
     });
 
-    test('bodies keep an "In reply to" paragraph (the former RFC-1 fallback) as ordinary content', () => {
+    test('bodies keep an "In reply to" paragraph (the former JSON Feed Source fallback) as ordinary content', () => {
         const el = commentTree([{id: 'r', feedUrl: `${F}/comments.json`, depth: 1, item: {id: 'r',
             content_html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://fb.example/x">Board</a></p><p>Agreed</p>'}}], ctx());
         expect(el.querySelector('.fb-comment-body')!.textContent).toBe('In reply to BoardAgreed');

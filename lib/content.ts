@@ -1,7 +1,7 @@
 // Validates and normalizes submitted content. Markdown (preferred) is converted to HTML; the HTML is
 // then checked with a strict tokenizer: tags must be properly nested and closed, only elements
 // allowed by the rules may appear, and all attributes except a@href, img@src and img@alt are removed.
-// With allowCards, RFC-17 sharing cards may appear at the top level, with their own elements and attributes.
+// With allowCards, sharing cards may appear at the top level, with their own elements and attributes.
 import MarkdownIt from 'markdown-it';
 import { LinkifyIt } from 'linkify-it';
 import { SubmissionRules, TitleRule } from './config';
@@ -34,13 +34,14 @@ export interface ContentInput {
 
 export const MAX_URL_LENGTH = 512;
 export const MAX_LINK_TEXT_LENGTH = 120;
-// RFC-17: link texts in cards may be longer, for long titles.
+// Sharing and Linking: link texts in cards may be longer, for long titles.
 export const MAX_CARD_LINK_TEXT_LENGTH = 300;
 export const MAX_TITLE_LENGTH = 200;
 const MAX_CONSECUTIVE_BR = 2;
 // How much longer than maxLength submitted HTML may be because of fallback HTML, which doesn't count.
 const MAX_FALLBACK_LENGTH = 4000;
-// How much longer than maxLength submitted HTML may be because of the markup of cards, which doesn't count (RFC-17).
+// How much longer than maxLength submitted HTML may be because of the markup of cards, which doesn't count (Sharing and
+// Linking).
 const MAX_CARD_MARKUP_LENGTH = 8000;
 
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
@@ -70,7 +71,7 @@ const ALLOWED_CHILDREN: Record<string, string[]> = {
     table: ['thead', 'tbody', 'tr'], thead: ['tr'], tbody: ['tr'], tr: ['td', 'th'], ul: ['li'], ol: ['li'],
 };
 
-// RFC-17 sharing cards (allowCards): the elements inside a card, with the classes and attributes each may have.
+// sharing cards (allowCards): the elements inside a card, with the classes and attributes each may have.
 // Other classes reject the submission, other attributes are removed.
 const CARD_ELEMENTS: Record<string, { classes: string[], attrs: string[] }> = {
     p: { classes: ['p-summary'], attrs: [] },
@@ -193,7 +194,7 @@ function checkUrl(name: string, attr: string, value: string): ContentFailure | u
     return undefined;
 }
 
-// The card element of RFC-17, sanitized: its classes in order, and `cite`.
+// The card element of Sharing and Linking, sanitized: its classes in order, and `cite`.
 function openCard(token: Token & { type: 'open' }): { token: Token, quote: boolean } | ContentFailure {
     const classes = classesOf(token);
     if (!CARD_CLASSES.every(c => classes.includes(c)))
@@ -255,7 +256,8 @@ function validateTokens(tokens: Token[], rules: SubmissionRules): Token[] | Cont
     const out: Token[] = [];
     const stack: string[] = [];
     let linkText: string | undefined, linkMax = MAX_LINK_TEXT_LENGTH;
-    // The card being validated (RFC-17), and the stack depth of its quoted text (div.e-content), if inside it.
+    // The card being validated (Sharing and Linking), and the stack depth of its quoted text (div.e-content), if inside
+    // it.
     let card: { quote: boolean, url: boolean, content: boolean } | undefined;
     let quotedDepth: number | undefined;
     for (const token of tokens) {
@@ -356,7 +358,7 @@ function validateTokens(tokens: Token[], rules: SubmissionRules): Token[] | Cont
     return out;
 }
 
-/** For each token, whether it belongs to a sharing card at the top level (RFC-17), the card element included. */
+/** For each token, whether it belongs to a sharing card at the top level (Sharing and Linking), the card element included. */
 function cardFlags(tokens: Token[]): boolean[] {
     let depth = 0, inCard = false;
     return tokens.map(t => {
@@ -378,7 +380,7 @@ export interface SharingCard {
     socialSpec?: string;
 }
 
-/** The sharing cards at the top level of republished Comment HTML (RFC-17), in order. */
+/** The sharing cards at the top level of republished Comment HTML (Sharing and Linking), in order. */
 export function sharingCards(html: string): SharingCard[] {
     const tokens = tokenize(html);
     if (!Array.isArray(tokens)) return [];
@@ -411,11 +413,11 @@ export function sharingCards(html: string): SharingCard[] {
     return cards;
 }
 
-// Fallback HTML (RFC-8) that submissions may carry and that is removed before republishing.
+// Fallback HTML that submissions may carry and that is removed before republishing.
 const DROPPED_FALLBACK_CLASSES = ['without-extension-actions'];
 
 /**
- * Removes the fallback HTML (RFC-8) of RFC-9 actions (class `without-extension-actions`) with its content.
+ * Removes the fallback HTML of feed actions (class `without-extension-actions`) with its content.
  * Posts and comments carry no actions: whatever a submission says about actions would be misleading on
  * this site, so it is dropped silently.
  */
@@ -467,12 +469,12 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 /** The grapheme clusters (user-perceived characters) of a string: an emoji such as ❤️ or 👨‍👩‍👧 is one. */
 export const graphemes = (s: string) => Array.from(segmenter.segment(s), g => g.segment);
 
-// Characters of visible text, in grapheme clusters, as RFC-16 counts them.
+// Characters of visible text, in grapheme clusters, as reaction counts them.
 const textLength = (tokens: Token[]) => graphemes(plainText(tokens)).length;
 
 /**
- * The visible text of submitted content (RFC-5, what minLength counts): without markup and fallback HTML, whitespace
- * collapsed. Undefined if the HTML is malformed.
+ * The visible text of submitted content (Comment HTML, what minLength counts): without markup and fallback HTML,
+ * whitespace collapsed. Undefined if the HTML is malformed.
  */
 export function visibleText(input: ContentInput): string | undefined {
     const md = input.markdown?.trim();
@@ -548,8 +550,9 @@ export function processContent(input: ContentInput, rules: SubmissionRules, kind
     const fromHtml = md === undefined && !!input.html?.trim();
     const tooLong = (length: number) =>
         fail('too-long', `${kind} limit of ${rules.maxLength} characters exceeded: ${length} characters in ${kind.toLowerCase()}`);
-    // maxLength counts the submitted form (RFC-5) without fallback HTML (RFC-4), and cards with their visible text
-    // only (RFC-17), so only HTML with a fallback or cards may be longer here, by a bounded amount.
+    // maxLength counts the submitted form (Comment HTML) without fallback HTML (Feed Submissions), and cards with their
+    // visible text only (Sharing and Linking), so only HTML with a fallback or cards may be longer here, by a bounded
+    // amount.
     const hasFallback = fromHtml && DROPPED_FALLBACK_CLASSES.some(c => source.includes(c));
     const hasCards = fromHtml && rules.allowCards && source.includes('sharing-card');
     const mayShrink = (hasFallback || hasCards)

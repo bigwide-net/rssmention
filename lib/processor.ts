@@ -41,7 +41,7 @@ export interface Submission {
     mention?: boolean;
     // the source waits in the moderation queue: the resubmission replaces it there
     queued?: boolean;
-    // the key of an encrypted source (RFC-19): only in memory, until the submission is processed
+    // the key of an encrypted source (Encrypted Submissions): only in memory, until the submission is processed
     key?: string;
 }
 
@@ -248,7 +248,7 @@ function mentionModerationText(item: StoredItem, src: SourceItem): string {
 }
 
 // Whether the author of a valid submission has access to a restricted proxy. The host of the source is the author's domain.
-// Checked last (RFC-18): otherwise, anybody could find out who has access by sending in other people's feeds.
+// Checked last (Restricted Feeds): otherwise, anybody could find out who has access by sending in other people's feeds.
 async function checkAccess(space: SpaceConfig, source: string): Promise<Failure | undefined> {
     try {
         return await hasAccess(space, new URL(source).hostname) ? undefined
@@ -292,7 +292,7 @@ export async function checkFeedPost(space: SpaceConfig, externalGuid: string): P
 }
 
 /**
- * Finds a post of a feedComments space in an archive of its feed (RFC-13, or RFC 5005 in RSS): the
+ * Finds a post of a feedComments space in an archive of its feed (JSON Feed Archives, or RFC 5005 in RSS): the
  * archive must name one of the space's feeds, on its own host, as its feed file (updates_url, current).
  */
 export async function checkArchivePost(space: SpaceConfig, archiveUrl: string, externalGuid: string): Promise<{ item: SourceItem, feed: SourceFeed } | { failure: Failure }> {
@@ -322,7 +322,7 @@ export async function checkArchivePost(space: SpaceConfig, archiveUrl: string, e
 
 /**
  * Checks whether a new comment may still be added (the post or comment may have changed since acceptance). With
- * `reaction`, only what applies to RFC-16 reactions too: the target exists and allows comments.
+ * `reaction`, only what applies to reactions too: the target exists and allows comments.
  */
 export async function checkCommentAllowed(space: SpaceConfig, parentGuid: string, reaction = false): Promise<Failure | undefined> {
     if (!space.acceptComments && !reaction) return { code: 'comments-disabled', text: 'This feed does not accept comments' };
@@ -380,7 +380,7 @@ async function recordFailure(space: SpaceConfig, item: StoredItem, fullFailure: 
 /**
  * Publishes a validated item: adds a new post, comment or mention, or replaces the published version.
  * Must be called inside withGroupLock. Returns the publication date and, for a replaced item, the
- * RFC-11 mentions sent for its previous version, or a failure if the target is gone or full.
+ * mentions sent for its previous version, or a failure if the target is gone or full.
  */
 export async function publishItem(space: SpaceConfig, item: StoredItem): Promise<{ failure: Failure } | { pubDate: string, previous?: SentMention[] }> {
     const parent = parentGuidOf(item.id);
@@ -422,7 +422,7 @@ export async function publishItem(space: SpaceConfig, item: StoredItem): Promise
     return { pubDate, ...(previous ? { previous } : {}) };
 }
 
-// The public URL of a published item: its feed plus #guid; for a group post its RFC-13 archive plus #guid.
+// The public URL of a published item: its feed plus #guid; for a group post its JSON Feed archive plus #guid.
 export async function publishedItemUrl(space: SpaceConfig, guid: string): Promise<string> {
     const meta = await readPostMeta(space.path, postGuidOf(guid));
     return itemUrl(getConfig(), space, guid, 'json', meta?.external, meta?.archive);
@@ -459,11 +459,12 @@ function moderatedSubmission(item: StoredItem, src?: SourceItem): ModeratedSubmi
 }
 
 // Whether the submission comes from a moderator of the space: the author feed's host is the author's domain, as
-// for RFC-4 restricted posts.
+// for Feed Submissions restricted posts.
 const byModerator = (space: SpaceConfig, item: StoredItem) => isModerator(space, new URL(item._rssmention.source).hostname);
 
 // Whether a validated submission is published at once, as the space's moderation mode decides. A moderator's is,
-// in every mode, without a rating. Encrypted submissions go to the model only if the space allows it (RFC-19).
+// in every mode, without a rating. Encrypted submissions go to the model only if the space allows it (Encrypted
+// Submissions).
 async function moderate(space: SpaceConfig, item: StoredItem, src: SourceItem): Promise<{ publish: boolean, rating?: ModerationRating }> {
     const mode = space.moderation.mode;
     if (byModerator(space, item)) return { publish: true };
@@ -473,7 +474,7 @@ async function moderate(space: SpaceConfig, item: StoredItem, src: SourceItem): 
     return { publish: autoApproves(space, rating), ...(rating ? { rating } : {}) };
 }
 
-// Puts a validated submission into the moderation queue: its status is `pending` (RFC-4).
+// Puts a validated submission into the moderation queue: its status is `pending` (Feed Submissions).
 async function queueSubmission(space: SpaceConfig, item: StoredItem): Promise<void> {
     if (!await withGroupLock(space.path, () => putInQueue(space.path, item)))
         return recordFailure(space, item, { code: 'moderation-queue-full', text: 'Too many submissions are waiting for a moderator; please try again later' });
@@ -513,7 +514,7 @@ const stillWaits = async (space: SpaceConfig, item: StoredItem) =>
 
 /**
  * Has the model rate a submission that waits in the queue without a rating, as it is stored there, and publishes it if
- * acceptable. For encrypted ones (RFC-19), whose source can't be read again without the key.
+ * acceptable. For encrypted ones (Encrypted Submissions), whose source can't be read again without the key.
  */
 export async function rateQueued(space: SpaceConfig, guid: string): Promise<void> {
     const waiting = await findPending(space.path, guid);
@@ -562,7 +563,7 @@ export async function approveSubmission(space: SpaceConfig, guid: string, by: st
 }
 
 /**
- * Rejects an entry of the moderation queue, and tells its author `reason` on the status page (RFC-4
+ * Rejects an entry of the moderation queue, and tells its author `reason` on the status page (Feed Submissions
  * `moderation-rejected`). A waiting submission is dropped; a published earlier version stays. A published
  * item under review is removed from the site, with all replies to it. Returns false if the entry isn't in
  * the queue.
@@ -593,7 +594,7 @@ function sameExceptNotifyReplies(published: StoredItem, item: StoredItem): boole
         && !published._rssmention.replacedByAdmin;
 }
 
-// Applies the notifyReplies of a resubmission to the published item, without moderation (RFC-4).
+// Applies the notifyReplies of a resubmission to the published item, without moderation (Feed Submissions).
 async function updateNotifyReplies(space: SpaceConfig, published: StoredItem, item: StoredItem): Promise<void> {
     const notifyReplies = item._rssmention.notifyReplies;
     if (published._rssmention.notifyReplies !== notifyReplies) {
@@ -608,7 +609,7 @@ async function updateNotifyReplies(space: SpaceConfig, published: StoredItem, it
 }
 
 /**
- * Processes an RFC-16 reaction (`text`, one character) or, with an empty `text`, the removal of the account's reaction
+ * Processes a reaction (`text`, one character) or, with an empty `text`, the removal of the account's reaction
  * to the target. Needs the socialspec account, which is the author: each account has one reaction per item. Reactions
  * are never moderated or republished, and can always be changed and removed.
  */
@@ -681,7 +682,7 @@ export async function processSubmission(submission: Submission): Promise<void> {
         return recordFailure(space, item, sub.key ? privateFailure(failure) : failure);
     };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
-    // A known source with a reply guid but no published comment set a reaction (RFC-16): only reactions have such guids.
+    // A known source with a reply guid but no published comment set a reaction: only reactions have such guids.
     const reactionSource = sub.update && !sub.mention && !!parentGuidOf(sub.guid) && !(await findComment(space.path, sub.guid));
 
     let res;
@@ -690,8 +691,8 @@ export async function processSubmission(submission: Submission): Promise<void> {
     } catch (err: any) {
         return fail({ code: 'fetch-failed', text: sub.key ? 'The source could not be fetched' : err.message }, placeholder, true);
     }
-    // Only a 410 deletes; a 404 or any other error changes nothing (RFC-4 "Edits and deletes"). Mentions keep
-    // RFC-11's rule, under which a 404 withdraws them too.
+    // Only a 410 deletes; a 404 or any other error changes nothing (Feed Submissions "Edits and deletes"). Mentions
+    // keep Mentions' rule, under which a 404 withdraws them too.
     const gone = res.status == 410 || res.status == 404 && !!sub.mention;
     if (gone && sub.queued)
         return withdrawQueued(space, sub.guid);
@@ -706,7 +707,8 @@ export async function processSubmission(submission: Submission): Promise<void> {
     try {
         feed = parseFeed(await decryptSource(res.body, sub.key));
     } catch (err: any) {
-        // Anybody can send a webmention without the key or with a wrong one: it changes nothing (RFC-19).
+        // Anybody can send a webmention without the key or with a wrong one: it changes nothing (Encrypted
+        // Submissions).
         if (err instanceof EncryptionError) return fail({ code: err.code, text: err.message }, placeholder, true);
         if (err instanceof FeedParseError) return fail({ code: 'invalid-feed', text: err.message }, placeholder, true);
         throw err;
@@ -725,8 +727,8 @@ export async function processSubmission(submission: Submission): Promise<void> {
         if (sub.update && mayDelete && 'complete' in found && found.complete) return deleteItem(space, sub.guid, !!sub.mention);
         return fail({ code: 'item-not-found', text: 'The item was not found in the source feed' });
     }
-    // RFC-16: in a space with reactions, a new reply with one character of visible text is a reaction, and one without
-    // a removal. A published comment stays a comment.
+    // The Reactions RFC: in a space with reactions, a new reply with one character of visible text is a reaction, and
+    // one without a removal. A published comment stays a comment.
     if (space.reactions && !sub.mention && parentGuidOf(sub.guid) && (!sub.update || reactionSource)) {
         const kind = classifySubmission(src);
         const text = kind.type == 'reaction' ? kind.text : '';
@@ -741,7 +743,7 @@ export async function processSubmission(submission: Submission): Promise<void> {
     }
     const { item, failure } = await classify(space, sub, src, submittedAt);
     if (sub.update && !sub.mention) {
-        // Changing notifyReplies alone is always allowed, and needs no moderation (RFC-4).
+        // Changing notifyReplies alone is always allowed, and needs no moderation (Feed Submissions).
         const published = parentGuidOf(sub.guid) ? await findComment(space.path, sub.guid) : await findPublishedPost(space.path, sub.guid);
         if (published && !failure && sameExceptNotifyReplies(published, item)) return updateNotifyReplies(space, published, item);
         if (!mayEdit) return fail({ code: 'edit-not-allowed', text: 'Editing is not allowed here; only notifyReplies can be changed' });
@@ -754,7 +756,8 @@ export async function processSubmission(submission: Submission): Promise<void> {
     }
     const denied = await checkAccess(space, sub.source);
     if (denied) return fail(denied, item);
-    // A new comment that can't be added needs no moderation. With reactions, these checks weren't made on acceptance (RFC-16).
+    // A new comment that can't be added needs no moderation. With reactions, these checks weren't made on acceptance
+    // (Reactions).
     const parent = parentGuidOf(sub.guid);
     const rejected = !sub.update && !sub.mention && parent ? await checkCommentAllowed(space, parent) : undefined;
     if (rejected) return fail(rejected, item);

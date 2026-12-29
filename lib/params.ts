@@ -54,7 +54,7 @@ export function checkFeedFile(s: unknown, name: string): { base: string, format:
 }
 
 /**
- * An archive of the posts feed: RFC-13 posts.<number>.(json|xml), number from 0 with at least six digits.
+ * An archive of the posts feed: JSON Feed Archives posts.<number>.(json|xml), number from 0 with at least six digits.
  * Returns the archive file number n (from 1). Unknown files are 404.
  */
 export function checkArchiveFile(s: unknown, name: string): { n: number, format: FeedFormat } {
@@ -115,7 +115,7 @@ export function checkOptionalLine(v: unknown, name: string, max: number): string
     return cleanLine(v, max) || undefined;
 }
 
-/** The optional `source_key` of a webmention (RFC-19): 32 bytes in base64url without padding, given once. */
+/** The optional `source_key` of a webmention (Encrypted Submissions): 32 bytes in base64url without padding, given once. */
 export function checkSourceKey(v: unknown): string | undefined {
     if (v === undefined || v === null)
         return undefined;

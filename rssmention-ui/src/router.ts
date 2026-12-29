@@ -9,7 +9,7 @@
 //   /p/page/rules                                      /index.html?show=page&name=rules
 //
 // A board is a feed registered in host-meta.json, named after its URL (data.ts boardNameOf). Archive
-// pages are numbered like the RFC-13 archives (posts.000003.json is page 3), so their URLs never
+// pages are numbered like the JSON Feed archives (posts.000003.json is page 3), so their URLs never
 // change. A post page names the archive that holds the post, if it isn't in the feed file. A comment
 // is its post's page + #<comment id>. Both styles are always understood; links use the style the
 // server supports (detectUrlStyle). rssmention itself rewrites /p/*.

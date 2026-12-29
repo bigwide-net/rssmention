@@ -21,7 +21,7 @@ describe('parseFeed()', () => {
             expect(parseFeed(rss('<atom:link rel="current" href="https://a.example/feed.xml"/>')).updatesUrl).toBe('https://a.example/feed.xml');
         });
 
-        it('continues a feed file with RFC-13 archives at the newest archive, and reads updates_url', () => {
+        it('continues a feed file with JSON Feed archives at the newest archive, and reads updates_url', () => {
             const archive = { about: 'x', archive_url: 'https://a.example/feed/feed.000002.json', archive_size: 20 };
             expect(parseFeed(jsonFeed([{ guid: 'g' }], undefined, { _archive: archive })).next).toBe('https://a.example/feed/feed.000002.json');
             // next_url wins: in an archive it points to the next lower one

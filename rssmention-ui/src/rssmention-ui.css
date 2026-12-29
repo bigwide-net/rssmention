@@ -294,7 +294,7 @@ a.fb-time:hover { text-decoration: underline; }
 .fb-action:hover { color: var(--fb-text); background: var(--fb-tint); }
 .fb-action[aria-expanded="true"] { color: var(--fb-text); background: var(--fb-tint); }
 
-/* RFC-16 reactions, first in the actions row: each with its count, or the total with the top ones and a popup of all */
+/* reactions, first in the actions row: each with its count, or the total with the top ones and a popup of all */
 .fb-reactions { position: relative; display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 0 8px; }
 .fb-reaction, .fb-reactions-summary {
     display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--fb-line-soft); border-radius: 12px;

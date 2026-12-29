@@ -1,4 +1,4 @@
-// The counts of RFC-16 reactions under posts and comments (_reactions), as the feed's policy (_submissions.policies.reactions)
+// The counts of reactions under posts and comments (_reactions), as the feed's policy (_submissions.policies.reactions)
 // allows them. With one or two possible reactions, each is shown with its count; with more, the total and the three most
 // frequent ones, and a click opens a popup with all of them, by count.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
@@ -18,7 +18,7 @@ export function allowedReactions(submissions: Submissions | undefined): string[]
     return typeof policy == 'string' ? [...new Set(graphemes(policy).filter(g => g.trim()))] : [];
 }
 
-/** An item's counts, in the feed's order, without what is no single emoji and count (RFC-16: untrusted). */
+/** An item's counts, in the feed's order, without what is no single emoji and count (the Reactions RFC: untrusted). */
 export function itemReactions(item: JsonFeedItem): [string, number][] {
     const r = item._reactions;
     return r && typeof r == 'object' && !Array.isArray(r)

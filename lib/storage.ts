@@ -4,12 +4,12 @@
 //   group-{failed,published}.json                  the latest 50 items, newest first
 //   archive/group-{...}-<n>.json                    archives of 50 items each, n = 1, 2, ...; items never
 //                                                   move between them. group-published-<n>.json is
-//                                                   RFC-13 archive number n - 1 of the posts feed.
+//                                                   JSON Feed archive number n - 1 of the posts feed.
 //   comments/<post-guid>/post.json                  post metadata: archive number, comment counts, allowComments
 //   comments/<post-guid>/comments-published-<parent-guid>.json   direct replies to a post or comment
 //   comments/<post-guid>/comments-failed-<parent-guid>.json      failed replies (latest 50)
 //   comments/<post-guid>/mentions-{published,failed}.json         mentions of a post (feeds only; failed: latest 50)
-//   comments/<post-guid>/reactions.json             RFC-16 reactions to the post and its comments, by account
+//   comments/<post-guid>/reactions.json             reactions to the post and its comments, by account
 //   sources.json                                    source URL -> guid, to recognize re-sent webmentions
 //   queue.json                                      the moderation queue, newest first: posts, comments and
 //                                                   mentions that wait for a moderator, and (with
@@ -25,15 +25,16 @@ import type { StoredRating } from './moderation';
 
 export const FEED_FILE_SIZE = 50;
 export const JSON_FEED_VERSION = 'https://jsonfeed.org/version/1.1';
-export const SOURCE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md';
+export const SOURCE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Source.md';
 
 export type LogKind = 'failed' | 'published';
 
-// An RFC-11 mention sent for a published item: the notified domain and the target.
+// A mention sent for a published item: the notified domain and the target.
 export interface SentMention {
     host: string;
     target: string;
-    // the endpoint to send to, if not the one in the host's host-meta.json (RFC-17: the mention endpoint of a shared item's feed)
+    // the endpoint to send to, if not the one in the host's host-meta.json (Sharing and Linking: the mention endpoint
+    // of a shared item's feed)
     endpoint?: string;
 }
 
@@ -44,7 +45,7 @@ export interface ItemInternal {
     submittedAt: string;
     failure?: { code: string, text: string };
     edit?: boolean;
-    // the source is encrypted (RFC-19), so nothing links to it; its key isn't stored
+    // the source is encrypted (Encrypted Submissions), so nothing links to it; its key isn't stored
     encrypted?: true;
     replacedByAdmin?: boolean;
     // the moderator (domain) or "admin" who approved or rejected the item in the moderation queue
@@ -56,11 +57,11 @@ export interface ItemInternal {
     moderation?: StoredRating;
     // allowComments requested by the submitter (rm:commenting / _commenting on the source item)
     allowComments?: boolean;
-    // RFC-4 notifyReplies: false from the source item; republished, and no reply mentions are sent for it
+    // Feed Submissions notifyReplies: false from the source item; republished, and no reply mentions are sent for it
     notifyReplies?: false;
-    // RFC-11 mentions sent for the published item: each account is notified once per item
+    // mentions sent for the published item: each account is notified once per item
     mentioned?: SentMention[];
-    // RFC-13 index of a published post: 0 for the first post of a group, never changed or used again
+    // JSON Feed Archives index of a published post: 0 for the first post of a group, never changed or used again
     index?: number;
 }
 
@@ -81,12 +82,12 @@ export interface FeedFile {
     version: string;
     title?: string;
     items: StoredItem[];
-    // RFC-13 next_index: in the newest archive of the published posts, the index of the next post
+    // JSON Feed Archives next_index: in the newest archive of the published posts, the index of the next post
     nextIndex?: number;
 }
 
-// RFC-17: the mentions of a post are its shares, counted up to this limit. Once a post reaches it, it shows
-// "100+" shares for good and takes no more mentions (RFC-4, Capped counts).
+// Sharing and Linking: the mentions of a post are its shares, counted up to this limit. Once a post reaches it, it
+// shows "100+" shares for good and takes no more mentions (Feed Submissions, Capped counts).
 export const SHARE_LIMIT = 100;
 
 // The share count to publish: the number of mentions, or "<limit>+" once the post reached the limit.
@@ -107,9 +108,9 @@ export interface PostMeta {
     total: number;
     // number of published mentions
     mentions?: number;
-    // RFC-17: the mentions (shares) reached SHARE_LIMIT once; the post shows "<limit>+" shares for good
+    // Sharing and Linking: the mentions (shares) reached SHARE_LIMIT once; the post shows "<limit>+" shares for good
     sharesCapped?: boolean;
-    // RFC-16: guid (post or comment) -> emoji -> number of reactions; only items with reactions
+    // The Reactions RFC: guid (post or comment) -> emoji -> number of reactions; only items with reactions
     reactions?: Record<string, Record<string, number>>;
 }
 
@@ -212,8 +213,8 @@ export async function listArchives(space: string, kind: LogKind): Promise<number
 }
 
 /**
- * Adds an item to the newest archive file (starting a new one when it has 50 items) and then, as RFC-13
- * requires, to group-<kind>.json (dropping the oldest beyond 50). Published posts get the next RFC-13
+ * Adds an item to the newest archive file (starting a new one when it has 50 items) and then, as JSON Feed Archives
+ * requires, to group-<kind>.json (dropping the oldest beyond 50). Published posts get the next JSON Feed Archives
  * index. Returns the archive number.
  */
 export async function appendToLog(space: string, kind: LogKind, item: StoredItem): Promise<number> {
@@ -253,7 +254,7 @@ export async function readLog(space: string, kind: LogKind, archive?: number): P
  */
 export async function updateInLog(space: string, kind: LogKind, guid: string, update: (item: StoredItem) => StoredItem | null,
                                   archiveHint?: number): Promise<StoredItem | undefined> {
-    // RFC-13: the archive first, then the feed file
+    // JSON Feed Archives: the archive first, then the feed file
     const archives = archiveHint !== undefined ? [archiveHint] : (await listArchives(space, kind)).reverse();
     const files = [...archives.map(n => archivePath(space, kind, n)), logPath(space, kind)];
     let found: StoredItem | undefined;
@@ -443,7 +444,7 @@ export async function deleteMention(space: string, guid: string): Promise<boolea
     return true;
 }
 
-// ---- reactions (RFC-16), by post ----
+// ---- reactions, by post ----
 
 function reactionsPath(space: string, postGuid: string): string {
     return path.join(postDir(space, postGuid), 'reactions.json');
@@ -530,7 +531,7 @@ export async function setSource(space: string, key: string, guid: string): Promi
     await writeJson(sourcesPath(space), sources);
 }
 
-// Whether a submission got the guid, e.g. a reaction (RFC-16), which leaves no item of its own: such guids are not reused.
+// Whether a submission got the guid, e.g. a reaction, which leaves no item of its own: such guids are not reused.
 export async function isSourceGuid(space: string, guid: string): Promise<boolean> {
     return Object.values((await readJson<Record<string, string>>(sourcesPath(space))) ?? {}).includes(guid);
 }

@@ -1,6 +1,6 @@
 // Parses submitted RSS 2.0 and JSON feeds into a normalized form. Only the fields rssmention needs
-// are extracted: the source namespace (RSS) and RFC-1 `_source` (JSON) supply Markdown, accounts and
-// inReplyTo; RFC-4 `commenting` the item's flags; RFC-13 `_archive` the links between archives.
+// are extracted: the source namespace (RSS) and JSON Feed Source `_source` (JSON) supply Markdown, accounts and
+// inReplyTo; Feed Submissions `commenting` the item's flags; JSON Feed Archives `_archive` the links between archives.
 import { XMLParser } from 'fast-xml-parser';
 import { cleanLine, cleanText, MAX_FEED_FIELD_LENGTH, MAX_NAME_LENGTH } from './sanitize';
 
@@ -9,7 +9,7 @@ export const CONTENT_NS = 'http://purl.org/rss/1.0/modules/content/';
 export const DC_NS = 'http://purl.org/dc/elements/1.1/';
 export const ATOM_NS = 'http://www.w3.org/2005/Atom';
 export const RM_NS_URIS = ['https://rssmention.bigwide.net/', 'http://rssmention.bigwide.net/'];
-// RFC-11: the relation of a mention endpoint, in host-meta.json and in RSS feeds.
+// The Mentions RFC: the relation of a mention endpoint, in host-meta.json and in RSS feeds.
 export const MENTION_REL = 'https://bigwide.net/ns/mention';
 
 export interface SourceItem {
@@ -32,16 +32,17 @@ export interface SourceFeed {
     format: 'rss' | 'json';
     title?: string;
     items: SourceItem[];
-    // the next (older) page of a paged feed: JSON next_url (or RFC-13 _archive.archive_url in a feed
+    // the next (older) page of a paged feed: JSON next_url (or JSON Feed Archives _archive.archive_url in a feed
     // file), RSS <atom:link rel="next"> or RFC 5005 <atom:link rel="prev-archive">
     next?: string;
     // the feed's own socialspec account
     socialSpec?: string;
-    // true if the feed announces RFC-4 submissions
+    // true if the feed announces submissions
     submissions: boolean;
-    // the feed's RFC-11 mention endpoint: JSON _mentions.url, RSS <atom:link rel="https://bigwide.net/ns/mention">
+    // the feed's mention endpoint: JSON _mentions.url, RSS <atom:link rel="https://bigwide.net/ns/mention">
     mentionEndpoint?: string;
-    // in an archive, the URL of the feed file: RFC-13 _archive.updates_url, RFC 5005 <atom:link rel="current">
+    // in an archive, the URL of the feed file: JSON Feed Archives _archive.updates_url, RFC 5005 <atom:link
+    // rel="current">
     updatesUrl?: string;
 }
 
@@ -168,7 +169,7 @@ function parseRss(xml: string): SourceFeed {
     };
 }
 
-// RFC-1 accounts: the map form ({"socialspec": "@x"}), the list form ([{service, name}]) and the
+// JSON Feed Source accounts: the map form ({"socialspec": "@x"}), the list form ([{service, name}]) and the
 // early single-object form (account: {service, name}).
 function jsonSocialSpec(source: any): string | undefined {
     if (!source || typeof source != 'object') return undefined;
@@ -226,7 +227,7 @@ function parseJson(body: string): SourceFeed {
             notifyReplies: flag('notifyReplies'),
         });
     }
-    // A feed file with RFC-13 archives has no next_url; its older items start at the newest archive.
+    // A feed file with JSON Feed archives has no next_url; its older items start at the newest archive.
     const archive = feed._archive && typeof feed._archive == 'object' ? feed._archive : {};
     const urlField = (value: any) => typeof value == 'string' ? line(value) : undefined;
     const next = urlField(feed.next_url) ?? urlField(archive.archive_url);

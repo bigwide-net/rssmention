@@ -1,13 +1,14 @@
 // The moderation queue of a space: a JSON Feed with the posts, comments and mentions that wait for a
-// moderator, and RFC-9 actions to approve or reject them. With `moderation.review`, it also has the items
+// moderator, and feed actions to approve or reject them. With `moderation.review`, it also has the items
 // that were published without a moderator, to dismiss or to remove. Only the space's moderators and the
-// global ones may read it and act, proven with RFC-10 identity tokens: the feed is `restricted`, and its
+// global ones may read it and act, proven with identity tokens: the feed is `restricted`, and its
 // buttons have `identity`. The combined queue has the entries of all spaces that the reader moderates.
 //
 //   GET  /groups/:group/queue.json, /comments/:feed/queue.json, /queue.json (combined)
-//   POST …/queue/approve/:guid, …/queue/reject/:guid, …/queue/dismiss/:guid   (RFC-9 body: {id, values: {reason}})
+//   POST …/queue/approve/:guid, …/queue/reject/:guid, …/queue/dismiss/:guid   (Feed Actions body: {id, values:
+//   {reason}})
 //
-// Rejecting and removing ask for the reason in a dialog (RFC-9), which keeps the item's actions short.
+// Rejecting and removing ask for the reason in a dialog (Feed Actions), which keeps the item's actions short.
 import { allSpaces, Config, getConfig, isModerator, SpaceConfig } from '../lib/config';
 import { escapeHtml } from '../lib/content';
 import { HttpError, InvalidRequestError } from '../lib/exceptions';
@@ -22,7 +23,7 @@ import { readQueue, SOURCE_ABOUT, StoredItem } from '../lib/storage';
 import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl, spaceOrigins } from '../lib/urls';
 import { getSpace } from './mention';
 
-export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md';
+export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/Feed-Actions.md';
 export const MAX_REASON_LENGTH = 500;
 
 
@@ -34,8 +35,9 @@ async function identify(event: IncomingHttpRequest, realm: string, what: string,
     const token = bearerToken(event.headers);
     if (!token)
         throw new IdentityError(401, `Only ${what} can ${read ? 'read this feed' : 'moderate'}. `
-            + 'Use a feed reader that supports identity tokens (RFC-10), and subscribe as yourself.', undefined, realm);
-    // RFC-10: the token is for the origin of the feed, i.e. the space's own host if it has one (a group's also baseUrl's)
+            + 'Use a feed reader that supports identity tokens, and subscribe as yourself.', undefined, realm);
+    // Identity Tokens: the token is for the origin of the feed, i.e. the space's own host if it has one (a group's also
+    // baseUrl's)
     const config = getConfig();
     return (await verifyIdentityToken(token, space ? spaceOrigins(config, space) : [new URL(config.baseUrl).origin], read)).host;
 }
@@ -161,7 +163,7 @@ function icon(config: Config, space?: SpaceConfig): { icon: string, favicon: str
 }
 
 function feedResponse(event: IncomingHttpRequest, feed: object): RawResponse {
-    // A personal view: no shared caches (RFC-10).
+    // A personal view: no shared caches (Restricted Feeds).
     event.responseHeaders = { ...event.responseHeaders, 'Cache-Control': 'private, no-store', 'Vary': 'Authorization' };
     return new RawResponse(JSON.stringify(feed, null, 1), 'application/feed+json; charset=utf-8');
 }
@@ -218,7 +220,7 @@ function actionGuid(event: IncomingHttpRequest): string {
     return guid;
 }
 
-// An RFC-9 failure: the message, and a display instead of the buttons.
+// A Feed Actions failure: the message, and a display instead of the buttons.
 const actionFailure = (status: number, message: string) =>
     new HttpError(status == 404 ? 'NotFound' : 'Conflict', status, message, { actions: [{ type: 'display', text: message }] });
 

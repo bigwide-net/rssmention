@@ -1,5 +1,5 @@
 // A board: its posts as a list of threads (title or excerpt, author, time, number of comments), from
-// the feed file (the newest) or one of its RFC-13 archives, with Older/Newer links between them.
+// the feed file (the newest) or one of its JSON Feed archives, with Older/Newer links between them.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
 import { loadArchive, type Board, type Site } from './data';
 import { authorParts, timeParts } from './comments';
@@ -20,7 +20,7 @@ export const postRoute = (board: Board, id: string, archive?: number): Route => 
 
 const commentsLabel = (n: number) => n == 1 ? '1 comment' : `${n.toLocaleString()} comments`;
 
-/** Newest first, as RFC-13 feed files are; archives may be in any order. */
+/** Newest first, as JSON Feed Archives feed files are; archives may be in any order. */
 export function newestFirst(items: JsonFeedItem[]): JsonFeedItem[] {
     const time = (i: JsonFeedItem) => itemDate(i)?.getTime();
     return items.every(i => time(i) != undefined) ? [...items].sort((a, b) => time(b)! - time(a)!) : items;
@@ -143,7 +143,7 @@ export function archivePanel(site: Site, board: Board, n: number, ready: (panel:
                 addHtml(archiveHead, 'p', {class: 'fb-archive-dates'}, range);
             panel.appendChild(archive.items.length ? threadList(archive.items, board, n) : empty('This archive page has no posts.'));
         }
-        // Archives are numbered from 0, the oldest (RFC-13); each number exists up to the newest.
+        // Archives are numbered from 0, the oldest (JSON Feed Archives); each number exists up to the newest.
         const older = n > 0 && n <= newest && board.archives?.template ? n - 1 : undefined;
         panel.appendChild(pager([
             n < newest ? pageLink(boardRoute(board, n + 1), '← Newer posts', 'fb-newer') : pageLink(boardRoute(board), '← Latest posts', 'fb-newer'),

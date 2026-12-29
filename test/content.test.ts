@@ -18,7 +18,7 @@ function failure(input: Parameters<typeof processContent>[0], r = rules) {
 }
 
 describe('processContent()', () => {
-    describe('RFC-9 action fallbacks', () => {
+    describe('feed action fallbacks', () => {
         it('drops elements with the class without-extension-actions and their content, silently', () => {
             expect(ok({ html: '<p>Hello</p><p class="without-extension-actions">Click <a href="https://x.example/approve">approve</a></p>' })).toBe('<p>Hello</p>');
             expect(ok({ html: '<p>Hi <span class="note without-extension-actions">a <em>b</em> <span>c</span></span>there</p>' })).toBe('<p>Hi there</p>');
@@ -50,7 +50,7 @@ describe('processContent()', () => {
         });
     });
 
-    describe('the former RFC-1 inReplyTo fallback', () => {
+    describe('the former JSON Feed Source inReplyTo fallback', () => {
         it('is ordinary content: the class without-extension-source-inreplyto is not special', () => {
             expect(ok({ html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://g.example/posts.json#p1">Group</a></p><p>Hello there</p>' }))
                 .toBe(ok({ html: '<p class="other">In reply to <a href="https://g.example/posts.json#p1">Group</a></p><p>Hello there</p>' }));

@@ -10,7 +10,7 @@ export const BLOG_XML = 'https://blog.example/feed.xml';
 export const BLOG_JSON = 'https://blog.example/feed.json';
 
 // A config with the group "twowaves" and the feedComments space "blog" (feed BLOG_XML / BLOG_JSON).
-// RFC-11 mentions are not sent unless `top` sets sendMentions.
+// mentions are not sent unless `top` sets sendMentions.
 export function testConfig(groupOverrides: any = {}, feedOverrides: any = {}, top: any = {}): { config: Config, cleanup: () => void } {
     const varDir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-test-'));
     const group = {

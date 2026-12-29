@@ -1,7 +1,7 @@
 // Renders group and comment feeds as JSON Feed and RSS 2.0. Every feed carries the full submission
 // configuration (rm:submissions / _submissions), so clients can post without other knowledge.
 // Mentions are marked with _mention / rm:mention, which says how they are republished (always "link").
-// Posts and comments carry the counts of their RFC-16 reactions (_reactions / rm:reaction).
+// Posts and comments carry the counts of their reactions (_reactions / rm:reaction).
 import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } from './config';
 import { SUBMISSION_ENCRYPTION, takesEncrypted } from './encrypted';
 import { SOURCE_ABOUT, StoredItem } from './storage';
@@ -22,10 +22,10 @@ export interface ItemView {
     comments?: { feedUrl: (format: FeedFormat) => string, count: number, total?: number };
     allowComments?: boolean; // posts only
     mention?: boolean; // the item is a mention, republished as a link
-    reactions?: Record<string, number>; // RFC-16 counts, in the order to show
+    reactions?: Record<string, number>; // reaction counts, in the order to show
 }
 
-// The archives of a feed file (RFC-13 in JSON Feed, RFC 5005 in RSS): the newest archive, the URL
+// The archives of a feed file (JSON Feed Archives in JSON Feed, RFC 5005 in RSS): the newest archive, the URL
 // template of all archives, and their size.
 export interface ArchivesView {
     newest: (format: FeedFormat) => string;
@@ -49,18 +49,19 @@ export interface FeedView {
     url: (format: FeedFormat) => string;
     // the WebSub hub of the feed, if it is a topic
     hub?: string;
-    // true for a reader whose domain may not post to a group with restricted posts: no posts policy (RFC-4)
+    // true for a reader whose domain may not post to a group with restricted posts: no posts policy (Feed Submissions)
     postsHidden?: boolean;
     archives?: ArchivesView; // a feed file with archives
     archive?: ArchiveView; // an archive
-    // RFC-16: the counts of the item whose replies the feed holds, if the server doesn't write its feed (feedComments)
+    // The Reactions RFC: the counts of the item whose replies the feed holds, if the server doesn't write its feed
+    // (feedComments)
     reactions?: Record<string, number>;
-    // RFC-17: the share count of that item, a number or "100+"
+    // Sharing and Linking: the share count of that item, a number or "100+"
     shares?: number | string;
     items: ItemView[];
 }
 
-export const ARCHIVE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md';
+export const ARCHIVE_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md';
 
 const POLICY_KEYS: (keyof CommentRules)[] = ['minLength', 'maxLength', 'urlAutoLinking', 'allowStyle', 'allowLinks', 'allowCode', 'allowQuote',
     'allowImages', 'allowTables', 'allowLists', 'allowHeadlines', 'allowCards', 'requireSocialSpec', 'title', 'allowEdit', 'allowDelete', 'restricted', 'commentLimit', 'maxDepth'];
@@ -72,15 +73,15 @@ export function policies(rules: SubmissionRules | CommentRules): Record<string, 
     return result;
 }
 
-// How mentions are republished: only as a link (with title). RFC-4 would also allow "summary".
+// How mentions are republished: only as a link (with title). Feed Submissions would also allow "summary".
 export const MENTION_REPUBLISH = 'link';
 
-// `posts` false: without the posts policy, for a reader whose domain may not post (RFC-4 restricted).
+// `posts` false: without the posts policy, for a reader whose domain may not post (Feed Submissions restricted).
 export function submissionsJson(config: Config, space: SpaceConfig, posts = true) {
     return {
         about: RSSMENTION_NS,
         url: commentUrl(config, space),
-        // RFC-19: submissions may be encrypted
+        // Encrypted Submissions: submissions may be encrypted
         ...(takesEncrypted(config, space) ? { encryption: [SUBMISSION_ENCRYPTION] } : {}),
         ...(tosUrl(config, space) ? { tos: tosUrl(config, space) } : {}),
         policies: {
@@ -89,12 +90,12 @@ export function submissionsJson(config: Config, space: SpaceConfig, posts = true
             ...(space.reactions ? { reactions: space.reactions.join('') } : {}),
             ...(space.acceptMentions ? { mentions: { url: mentionUrl(config, space), republish: MENTION_REPUBLISH } } : {}),
         },
-        // rssmention always republishes in full; RFC-4 also defines 'summary' and 'no'.
+        // rssmention always republishes in full; Feed Submissions also defines 'summary' and 'no'.
         republish: 'full',
     };
 }
 
-// RFC-4 commenting flags of an item: allowComments of posts, notifyReplies: false of any item.
+// Feed Submissions commenting flags of an item: allowComments of posts, notifyReplies: false of any item.
 function commenting(view: ItemView): Record<string, boolean> {
     return {
         ...(view.allowComments !== undefined ? { allowComments: view.allowComments } : {}),
@@ -102,7 +103,7 @@ function commenting(view: ItemView): Record<string, boolean> {
     };
 }
 
-// RFC-1 inReplyTo in object form: the address, the feed that contains it and a title.
+// JSON Feed Source inReplyTo in object form: the address, the feed that contains it and a title.
 function inReplyToFields(ref: InReplyTo) {
     return { feedUrl: withoutFragment(ref.value), ...(ref.feedTitle ? { feedTitle: ref.feedTitle } : {}) };
 }
@@ -110,7 +111,7 @@ function inReplyToFields(ref: InReplyTo) {
 // ---- JSON Feed ----
 
 function jsonItem(view: ItemView) {
-    // Posts, comments and mentions never carry actions (RFC-9), whatever was stored.
+    // Posts, comments and mentions never carry actions (Feed Actions), whatever was stored.
     const { _rssmention, _source, _actions, ...item } = view.item as StoredItem & { _actions?: unknown };
     const source: Record<string, any> = { about: SOURCE_ABOUT };
     if (_source?.markdown) source.markdown = _source.markdown;
@@ -131,7 +132,7 @@ function jsonItem(view: ItemView) {
     };
 }
 
-// RFC-13 _archive of a feed file or an archive.
+// JSON Feed Archives _archive of a feed file or an archive.
 function archiveJson(feed: FeedView) {
     const { archives, archive } = feed;
     if (archives)
@@ -142,7 +143,7 @@ function archiveJson(feed: FeedView) {
 }
 
 export function renderJson(config: Config, feed: FeedView): string {
-    // In a feed file with archives, next_url equals archive_url, for readers that don't know RFC-13.
+    // In a feed file with archives, next_url equals archive_url, for readers that don't know JSON Feed Archives.
     const next = feed.archives?.newest ?? feed.archive?.older;
     const archive = archiveJson(feed);
     const icon = iconUrl(config, feed.space);
@@ -156,7 +157,7 @@ export function renderJson(config: Config, feed: FeedView): string {
         ...(feed.archive ? { user_comment: `This is an archive of ${feed.archive.feed('json')}. New items appear in the feed at _archive.updates_url, older ones are in the archive at next_url.` } : {}),
         ...(next ? { next_url: next('json') } : {}),
         ...(feed.hub ? { hubs: [{ type: 'WebSub', url: feed.hub }] } : {}),
-        // RFC-13: archives leave out what describes the live feed
+        // JSON Feed Archives: archives leave out what describes the live feed
         ...(feed.archive ? {} : { _submissions: submissionsJson(config, feed.space, !feed.postsHidden) }),
         ...(feed.space.socialSpec ? { _source: { about: SOURCE_ABOUT, accounts: { socialspec: '@' + feed.space.socialSpec } } } : {}),
         ...(archive ? { _archive: archive } : {}),
@@ -199,7 +200,7 @@ function rssItem(view: ItemView): string {
     return `<item>\n${lines.filter(Boolean).map(l => '  ' + l).join('\n')}\n</item>`;
 }
 
-// RFC-16 counts: one rm:reaction per emoji.
+// reaction counts: one rm:reaction per emoji.
 const rssReactions = (counts: Record<string, number> | undefined) =>
     Object.entries(counts ?? {}).map(([emoji, count]) => el('rm:reaction', undefined, { emoji, count }));
 

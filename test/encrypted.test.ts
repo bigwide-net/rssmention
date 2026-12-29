@@ -1,4 +1,4 @@
-// RFC-19 encrypted submissions: decrypting, source_key, and what must not get out.
+// encrypted submissions: decrypting, source_key, and what must not get out.
 process.env.LIMITS_MAX_PER_IP_PER_MINUTE = '100000';
 
 import { createCipheriv, randomBytes } from 'crypto';
@@ -14,7 +14,7 @@ import { clearStatuses } from '../lib/status';
 import { readQueue } from '../lib/storage';
 import { ADMIN_TOKEN, FeedItemSpec, jsonFeed, rssFeed, testConfig } from './helpers';
 
-// The test vector of RFC-19.
+// The test vector of Encrypted Submissions.
 const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
 const JWE = {
     protected: 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIiwiY3R5IjoiYXBwbGljYXRpb24vZmVlZCtqc29uIn0',
@@ -55,7 +55,7 @@ describe('decryptSource()', () => {
         expect(await code({ ...JWE, iv: undefined }, KEY)).toBe('decryption-failed');
     });
 
-    it('rejects what RFC-19 does not define', async () => {
+    it('rejects what Encrypted Submissions does not define', async () => {
         for (const header of [{ zip: 'DEF' }, { crit: ['x'] }, { alg: 'A256KW' }, { enc: 'A128GCM' }])
             expect(await code({ ...JWE, protected: b64({ alg: 'dir', enc: 'A256GCM', ...header }) }, KEY)).toBe('encryption-unsupported');
         expect(await code({ ...JWE, protected: change(JWE.protected) }, KEY)).toBe('encryption-unsupported');
@@ -75,7 +75,7 @@ const ALICE = 'https://alice.example/feed.xml';
 const SECRET = 'https://bob.example/appdata/app.example/encrypted/Vb3kQ9xT2mLr7WcZ5nYd8A.json';
 const admin = { Authorization: `Bearer ${ADMIN_TOKEN}` };
 
-describe('encrypted submissions (RFC-19)', () => {
+describe('encrypted submissions', () => {
     let cleanup: () => void;
     let app: ReturnType<typeof createApp>;
     let sources: Record<string, { status: number, body: string }>;
@@ -276,7 +276,7 @@ describe('encrypted submissions (RFC-19)', () => {
         expect(lines.join('\n')).not.toContain('mykey');
     });
 
-    it('set reactions (RFC-16)', async () => {
+    it('set reactions', async () => {
         await setup({ submissionRules: { reactions: '👍' } });
         expect((await submit(publish({ html: '👍' }))).status).toEqual({ status: 'success', reaction: '👍' });
         expect((await submit(publish({ html: '🐈' }))).status).toEqual({ status: 'failure', code: 'reaction-not-allowed', text: 'This reaction is not allowed here' });

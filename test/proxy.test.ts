@@ -205,7 +205,7 @@ describe('proxy', () => {
                 _shares: { count: 7 },
             });
             expect(feed._submissions.policies.mentions).toEqual({ url: `${N}/mention`, republish: 'link' });
-            expect(feed._mentions).toEqual({ about: 'https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md', url: `${N}/mention` });
+            expect(feed._mentions).toEqual({ about: 'https://github.com/bigwide-net/RFCs/blob/main/Interactions/Mentions.md', url: `${N}/mention` });
             expect(feed.items[1]._commenting).toEqual({ notifyReplies: false });
             expect(feed.items[1]._shares).toBeUndefined();
         });

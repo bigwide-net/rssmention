@@ -3,16 +3,16 @@
 A server for discussion boards and feed comments, using *rssmention*: RSS or JSON Feed plus
 [Webmention](https://www.w3.org/TR/webmention/). It hosts comments and mentions for blogs and other feeds,
 and Subreddit- and Facebook-Groups-like discussion groups. Users post and comment by publishing an item in
-their own feed (RSS or JSON Feed) and sending a webmention. PUPS servers implement rssmention too. It is described in [RFC-4: Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md)
-and [RFC-5: Comment HTML and Markdown](https://github.com/bigwide-net/RFCs/blob/main/RFC-5-Comment-HTML.md).
+their own feed (RSS or JSON Feed) and sending a webmention. PUPS servers implement rssmention too. It is described in [Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md)
+and [Comment HTML](https://github.com/bigwide-net/RFCs/blob/main/HTML/Comment-HTML.md).
 rssmention tells the people that the posts and comments it republishes answer or name, with
-[RFC-11: Mentions](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md). It archives the
+[Mentions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Mentions.md). It archives the
 posts of its groups, and finds posts in the archives of other feeds, with
-[RFC-13: JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md)
+[JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md)
 in JSON Feed and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) in RSS. Moderators work through a
 moderation queue feed, with the buttons of
-[RFC-9: Feed Actions](https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md), and prove who
-they are with [RFC-10: Identity Tokens](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md).
+[Feed Actions](https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/Feed-Actions.md), and prove who
+they are with [Identity Tokens](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Identity-Tokens.md).
 Its [WebSub](https://www.w3.org/TR/websub/) hub tells subscribed readers of new posts and comments at once.
 
 ## Running
@@ -53,9 +53,9 @@ The config has two kinds of targets:
 - **Discussion groups** (`groups`): the group has its own posts feed. Anyone can post, and comment on
   posts. With `submissionRules: { posts: { restricted: true } }`, only the group's moderators (and the
   global ones) may post, e.g. for announcements; others get `400`, and comments stay open to everybody. The
-  posts policy then announces `restricted: true` and `requireSocialSpec: true` ([RFC-4 restricted
-  submissions](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#restricted-submissions)).
-  The posts feed then takes an optional RFC-10 read token (`WWW-Authenticate: Bearer identity="optional"`):
+  posts policy then announces `restricted: true` and `requireSocialSpec: true` ([Feed Submissions restricted
+  submissions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md#restricted-submissions)).
+  The posts feed then takes an optional read token (`WWW-Authenticate: Bearer identity="optional"`):
   with one, the posts policy is there only if the token's domain may post, and `Authentication-Info:
   identity="<domain>"` confirms for whom the answer is, so readers can tell whether the user can post (Downread finds out when the user signs in on the forum's profile).
   With `submissionRules: { posts: false }`, the group accepts no posts at all.
@@ -72,10 +72,10 @@ The config has two kinds of targets:
   version; all of them count as the same feed. Replies target `<feed URL>#<post guid>`. rssmention
   fetches the feed to check that the post exists and that it does not have `allowComments: false`
   (`rm:commenting`, `_commenting`). It follows the feed's pagination and archives to find older posts:
-  `next_url` and RFC-13's `_archive.archive_url` in JSON Feed, `<atom:link rel="next">` and RFC 5005's
+  `next_url` and JSON Feed Archives' `_archive.archive_url` in JSON Feed, `<atom:link rel="next">` and RFC 5005's
   `<atom:link rel="prev-archive">` in RSS. A reply may also target a post by its address in an archive of
   the feed, `<archive URL>#<post guid>`: the archive must be on the feed's host and name the feed as its
-  feed file (RFC-13: `_archive.updates_url`, RFC 5005: `<atom:link rel="current">`).
+  feed file (JSON Feed Archives: `_archive.updates_url`, RFC 5005: `<atom:link rel="current">`).
 
 <a id="a-groups-own-host"></a>**A group's own host.** With `baseUrl: "https://forum.example.com"`, all URLs of a group are built from it instead
 of the global `baseUrl`: its feeds, archives, comment feeds, endpoints and moderation queue, e.g.
@@ -108,7 +108,7 @@ A feed accepts two kinds of replies, each at its own endpoint. Each can be enabl
   re-sending the webmention, like webmentions in general. A mention that no longer refers to the post is
   deleted.
 
-  Mentions are the post's shares in the sense of [RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md#share-counts)
+  Mentions are the post's shares in the sense of [Sharing and Linking](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Sharing-and-Linking.md#share-counts)
   (sharing posts that share, quote or link it): the comment feed of the post carries their number as
   `"_shares": { "count": 3 }` (`<rm:shares count="3"/>` in RSS). A post takes at most 100 mentions. When it
   reaches 100, it shows `"100+"` for good, even if mentions are deleted later, and further mentions are
@@ -122,8 +122,8 @@ To use rssmention for the comments of a feed, the feed's publisher:
 
 1. copies the `submissions` element from `/comments/<feed>/submissions.(json|xml)` into the feed. Its
    `url` is the comment endpoint. If the feed accepts mentions, it also declares the mention endpoint
-   of its posts ([RFC-11, In the feed](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md#in-the-feed)):
-   `"_mentions": { "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md", "url": "https://rm.example/comments/<feed>/mention" }`
+   of its posts ([Mentions, In the feed](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Mentions.md#in-the-feed)):
+   `"_mentions": { "about": "https://github.com/bigwide-net/RFCs/blob/main/Interactions/Mentions.md", "url": "https://rm.example/comments/<feed>/mention" }`
    in JSON Feed, `<atom:link rel="https://bigwide.net/ns/mention" href="https://rm.example/comments/<feed>/mention"/>`
    in RSS, so that senders of shares and replies find it in the feed. In RSS it may also add
    `<atom:link rel="webmention" href="https://rm.example/comments/<feed>/mention"/>` (or the webmention link
@@ -136,7 +136,7 @@ To use rssmention for the comments of a feed, the feed's publisher:
    names `/comments/<feed>/websub` in the feed and calls `/comments/<feed>/websub/publish` after changes.
 
 rssmention republishes comments in full (`republish: "full"`) and mentions as a link (`republish: "link"`
-in the mentions policy). RFC-4 also defines `summary` (an abstract with a link) and `no` (submissions go
+in the mentions policy). Feed Submissions also defines `summary` (an abstract with a link) and `no` (submissions go
 to the owner only), but rssmention doesn't implement them.
 
 ### Proxies
@@ -198,7 +198,7 @@ source. The rest of the feed stays as it is written, in RSS down to entities and
 
 With any of `comments`, `reactions` and `shares`, the feed also gets the `submissions` element, which tells
 readers where comments, reactions and mentions go. If the feed takes mentions, it also declares the mention
-endpoint of its posts (RFC-11 "In the feed"): `_mentions` in JSON Feed, `<atom:link rel="https://bigwide.net/ns/mention">`
+endpoint of its posts (Mentions "In the feed"): `_mentions` in JSON Feed, `<atom:link rel="https://bigwide.net/ns/mention">`
 in RSS, replacing the source's. Senders that notify the author of a shared or answered post find it there, so the
 source's domain needs no `host-meta.json`. RSS also gets `<atom:link rel="webmention">` to the mention endpoint,
 unless the source has a webmention link already.
@@ -246,7 +246,7 @@ access can read the feed until then. Anything else (another status, redirects in
 is an error: readers get `503`, nobody is let in, and the next request asks again. The checker may be on a private
 address. Its URL is hidden on the dashboard and never logged, as it may contain a secret.
 
-**Reading.** `/proxy/<id>.(json|xml)` and the replies feeds below `/comments/<id>` need an [RFC-10](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md)
+**Reading.** `/proxy/<id>.(json|xml)` and the replies feeds below `/comments/<id>` need an [Identity Tokens](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Identity-Tokens.md)
 identity token, normally a read token: a feed reader that supports them offers to subscribe as the user's domain. Without a valid token,
 the answer is `401` (`WWW-Authenticate: Bearer identity="required"`), and `403` for a domain without access.
 
@@ -254,8 +254,8 @@ the answer is `401` (`WWW-Authenticate: Bearer identity="required"`), and `403` 
 `restricted`, or with `access-check-failed` if the checker gave no answer. The domain is the host of the source, so
 comments always need the `socialspec` account (`requireSocialSpec`). With `allowDelete`, authors who lost access can still delete their comments.
 
-As [RFC-18](https://github.com/bigwide-net/RFCs/blob/main/RFC-18-Restricted-Feeds.md) requires of restricted feeds, there is no WebSub hub
-(`add.websub` is `false`, and the source's hubs are removed), and rssmention sends no [mentions](#mentions-sent-rfc-11) for the comments.
+As [Restricted Feeds](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Restricted-Feeds.md) requires of restricted feeds, there is no WebSub hub
+(`add.websub` is `false`, and the source's hubs are removed), and rssmention sends no [mentions](#mentions-sent) for the comments.
 
 **What stays public:** the source, if others can reach it (keep its URL secret or its server private; rssmention doesn't
 show the URL, but links inside the source, e.g. to its archives, stay as they are), images and other media, the `submissions` element with the comment rules, the
@@ -265,7 +265,7 @@ own feeds, unless they are [encrypted](#encrypted-submissions).
 ### Reactions
 
 Groups and feeds can take emoji reactions to posts and comments
-([RFC-16](https://github.com/bigwide-net/RFCs/blob/main/RFC-16-Reactions.md)): `submissionRules:
+([Reactions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md#reactions)): `submissionRules:
 { reactions: "👍❤️😂" }` lists the allowed emoji, at most 20, in the order readers offer them. Each grapheme
 cluster is one reaction, so ❤️ and 👨‍👩‍👧 count as one; whitespace and repeats are ignored. `reactions: false` or
 `""` turns them off again, e.g. for one entry of a template. The feeds announce the policy as
@@ -280,7 +280,7 @@ cluster is one reaction, so ❤️ and 👨‍👩‍👧 count as one; whitespa
   whatever feed of the host it comes from. ❤ and ❤️ are the same reaction, and so are 👍 and 👍🏽: the
   reaction counts under the spelling of the policy.
 - **Not like comments.** Reactions are never moderated, republished or counted as comments, and send no
-  RFC-11 mentions. `commentLimit` and `maxDepth` don't apply, so with reactions they are checked only after
+  mentions. `commentLimit` and `maxDepth` don't apply, so with reactions they are checked only after
   fetching the source: a comment that breaks them fails on the status page, not with `400`. Changing and
   removing reactions doesn't depend on `allowEdit` and `allowDelete`. Posts with `allowComments: false` take no
   reactions, and keep their counts. A feed with `comments: false` can still take reactions.
@@ -332,28 +332,28 @@ like Downread show the short title where the feed appears as part of the forum, 
 **Feeds on other servers** are boards too: an entry `{url, title}` in `groups`, at the position where it
 appears. rssmention lists it in host-meta.json without fetching it, so the title is required. The link's type
 comes from `format` (`json`, `rss` or `atom`), else from the URL (`.json`: JSON Feed, otherwise RSS).
-`posting` (`open` or `restricted`) announces a group elsewhere that takes posts by RFC-4 submissions.
+`posting` (`open` or `restricted`) announces a group elsewhere that takes posts by submissions.
 rssmention-ui shows only JSON Feeds, and only if their server allows CORS. The files are relative to the config file, and
 are read at startup. On each forum's host, rssmention serves:
 
 - `/.well-known/host-meta.json` ([RFC 6415](https://www.rfc-editor.org/rfc/rfc6415), JSON form): the forum
-  in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#site-properties)
-  of RFC-15 (the profile type `https://bigwide.net/ns/profile-type`: `forum`, `…/title`, `…/summary`, `…/avatar`, `…/banner`), and its boards in their order, with the
+  in the [site properties](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Site-Profiles.md#site-properties)
+  of Site Profiles (the profile type `https://bigwide.net/ns/profile-type`: `forum`, `…/title`, `…/summary`, `…/avatar`, `…/banner`), and its boards in their order, with the
   link relation `https://bigwide.net/ns/feed` of
-  [RFC-15](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#feeds):
+  [Site Profiles](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Site-Profiles.md#feeds):
   the JSON Feeds of its groups' posts, with the group's name as the title, and the feeds on other servers. Groups that accept posts say so with the link properties
   `https://bigwide.net/ns/posting` (`open`, or `restricted` for groups where only the moderators post) and
   `https://bigwide.net/ns/posting-via` (`feed-submissions`) of
-  [RFC-4](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md#announcing-in-host-metajson).
+  [Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md#announcing-in-host-metajson).
   After them, for moderators, the groups' [moderation queues](#moderation)
   ("<group>: moderation queue") and the combined queue ("All moderation queues"), each with
   `"properties": {"https://bigwide.net/ns/access": "restricted"}` as
-  [RFC-10](https://github.com/bigwide-net/RFCs/blob/main/RFC-10-Identity-Tokens.md#announcing-a-feed)
+  [Restricted Feeds](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Restricted-Feeds.md#announcing-a-feed)
   announces feeds that need an identity token: readers offer to subscribe as the user, and pages for
-  visitors (rssmention-ui, webpup) leave them out. The home page is linked as an RFC-6
-  [page](https://github.com/bigwide-net/RFCs/blob/main/RFC-6-Personal-Upload-Server.md#pages) with
-  `https://bigwide.net/ns/webpup-homepage`. Last, the forum's `links`, as RFC-15
-  [links](https://github.com/bigwide-net/RFCs/blob/main/RFC-15-Site-Profiles.md#links):
+  visitors (rssmention-ui, webpup) leave them out. The home page is linked as a PUPS
+  [page](https://github.com/bigwide-net/RFCs/blob/main/PUPS/PUPS.md#pages) with
+  `https://bigwide.net/ns/webpup-homepage`. Last, the forum's `links`, as Site Profiles
+  [links](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Site-Profiles.md#links):
   `https://bigwide.net/ns/profile-link` (`https://<domain>/`) and `https://bigwide.net/ns/web-link`, with the
   title as the label (`titles.default`). A web page and a profile may share a domain, e.g. a profile link to
   `example.com` and a web link to `https://example.com/`.
@@ -439,8 +439,8 @@ published item. **Accept** keeps it; **Reject** (with an optional reason, asked 
 all replies to it, and its author learns the reason on the status page (`moderation-rejected`). An edit
 replaces the entry; deleting the item drops it.
 
-A waiting submission has the RFC-4 status `pending`. A moderator's approval publishes it (status
-`success`, and RFC-11 mentions are sent then); a rejection makes it fail with `moderation-rejected` and
+A waiting submission has the Feed Submissions status `pending`. A moderator's approval publishes it (status
+`success`, and mentions are sent then); a rejection makes it fail with `moderation-rejected` and
 the moderator's reason, if any. Rejected submissions go to the failed logs. Re-sending a waiting source
 replaces the waiting version; if the source answers 410, or the item is no longer in the feed, it is
 withdrawn (status `deleted`). A 404 or any other error leaves it waiting. An edit of a published item (with `allowEdit`) is moderated like a new
@@ -457,13 +457,13 @@ written `tim.example.com`, `@tim.example.com` or `https://tim.example.com/`.
 **The moderation queue** is a JSON Feed at `…/queue.json` (`/groups/<group>/queue.json`,
 `/comments/<feed>/queue.json`) with the waiting submissions and the entries for review, newest first.
 Only moderators can read it: it
-needs an RFC-10 identity token (`Authorization: Bearer <token>`, a read token or an action token) whose
+needs an identity token (`Authorization: Bearer <token>`, a read token or an action token) whose
 domain is one of the space's or the global moderators. Without one, the answer is `401` with
 `WWW-Authenticate: Bearer realm="…", identity="required"`; other domains get `403`. Each item shows the
-submission, a small line with where it comes from and the rating, and RFC-9 actions: **Approve**, and
+submission, a small line with where it comes from and the rating, and feed actions: **Approve**, and
 **Reject**, which asks for an optional reason in a dialog (**Accept** and **Reject** for entries for review). The buttons need an action token (`identity: true`); read tokens get `403`
-(`insufficient_scope`), and each action token is good for one request. Readers without RFC-9 see a short
-note instead (`class="without-extension-actions"`). The tokens are checked as RFC-10 says: `aud` must be
+(`insufficient_scope`), and each action token is good for one request. Readers without Feed Actions see a short
+note instead (`class="without-extension-actions"`). The tokens are checked as Identity Tokens says: `aud` must be
 the origin of `baseUrl` (of the entry's own, if it has one; groups accept both), and the signing key is found through the domain's `host-meta.json`: its link
 with the relation `https://bigwide.net/ns/identity-keys` leads to the JWK Set and names the issuer. The
 domain needs no PUPS server for that. The admin token works as well, with the
@@ -475,18 +475,18 @@ moderator sees everything. Its buttons go to the queues of the spaces, so it wor
 Domains that moderate nothing get `403`.
 
 Posts and comments never carry actions: `_actions` of submitted items is ignored, and elements with the
-class `without-extension-actions` (RFC-9's fallbacks) are removed from their HTML, with their content,
+class `without-extension-actions` (Feed Actions' fallbacks) are removed from their HTML, with their content,
 without rejecting the submission. Comments and mentions are republished without any text about what
 they answer: `inReplyTo` alone says that.
 
-## Mentions sent (RFC-11)
+## Mentions sent
 
 rssmention publishes the posts and comments it republishes, so it notifies the people they share, quote,
-link, answer or name, with an [RFC-11](https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md) webmention to the
+link, answer or name, with a [mention](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Mentions.md) (a webmention) to the
 endpoint that their domain names in `https://<host>/.well-known/host-meta.json` (link relation
 `https://bigwide.net/ns/mention`). The authors of submissions don't send them.
 
-- **Cards** ([RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md#notifying-the-author),
+- **Cards** ([Sharing and Linking](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Sharing-and-Linking.md#notifying-the-author),
   with `allowCards`): the author of the post of every share, quote and link card with an item address
   (`data-feed-href` of its `u-url` link) gets a mention with that address as `target`. rssmention reads the
   item's feed: if it declares a mention endpoint (`_mentions`, or `atom:link rel="https://bigwide.net/ns/mention"`
@@ -659,8 +659,8 @@ Both:
 |---|---|
 | `GET /submissions.(json\|xml)` | the `submissions` element, for feeds to include |
 | `GET /status/<guid>` | submission status: `waiting`, `pending` (in the moderation queue), `success`, `deleted` or `failure` (in memory, kept ≥ 1 hour; `pending` as long as the submission waits). `success` has `kind: "mention"` for mentions, and `reaction` (without `pubDate` and `pubUrl`) for [reactions](#reactions) |
-| `GET /queue.json` | the moderation queue, for moderators with an RFC-10 identity token, see [Moderation](#moderation) |
-| `POST /queue/(approve\|reject\|dismiss)/<guid>` | the RFC-9 actions of the queue (body `{id, action, values: {reason}}`), with an RFC-10 action token. `approve` and `reject` for waiting submissions, `dismiss` (Accept) and `reject` for entries for review. Answer `{actions}`; `404` if the entry is gone |
+| `GET /queue.json` | the moderation queue, for moderators with an identity token, see [Moderation](#moderation) |
+| `POST /queue/(approve\|reject\|dismiss)/<guid>` | the feed actions of the queue (body `{id, action, values: {reason}}`), with an action token. `approve` and `reject` for waiting submissions, `dismiss` (Accept) and `reject` for entries for review. Answer `{actions}`; `404` if the entry is gone |
 
 `GET /queue.json`, directly below `baseUrl`, is the [combined queue](#moderation) of all groups and feeds
 that the reader moderates.
@@ -708,16 +708,16 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
 - A submitted pubDate is kept if it is within 30 minutes of the submission. Otherwise the submission
   time is used.
 - If the item is not in the source feed, rssmention follows its pagination and archives (`next_url`,
-  RFC-13's `_archive.archive_url`, `<atom:link rel="next">`, RFC 5005's `<atom:link rel="prev-archive">`)
+  JSON Feed Archives' `_archive.archive_url`, `<atom:link rel="next">`, RFC 5005's `<atom:link rel="prev-archive">`)
   on the same host, for up to 10 pages.
 - `_commenting.notifyReplies: false` (RSS: `<rm:commenting><rm:notifyReplies>false</rm:notifyReplies></rm:commenting>`)
   says that the author doesn't want reply mentions for the item. It is republished, and rssmention sends
   no reply mentions for replies to the item.
 - Re-sending the same source updates the item if `allowEdit` is set. If `allowDelete` is set and the
   feed answers 410, or the item is no longer in the feed or its pages, the item is deleted. A 404, or
-  any other error, deletes nothing (RFC-4: a broken site must not delete comments, and authors may remove
+  any other error, deletes nothing (Feed Submissions: a broken site must not delete comments, and authors may remove
   old feeds). If rssmention gives up before the last page, the item is not deleted. Mentions can always be
-  updated and deleted, and a 404 withdraws them too (RFC-11).
+  updated and deleted, and a 404 withdraws them too (Mentions).
 - A re-sent source that changes nothing but `notifyReplies` is always accepted, even without `allowEdit`,
   and is not moderated again. Without `allowEdit`, any other change fails with `edit-not-allowed` on the
   status page.
@@ -729,7 +729,7 @@ one submission at a time (queue limit 100, after that 503).
 ### Encrypted submissions
 
 Authors can send posts, comments and reactions that only rssmention can read
-([RFC-19](https://github.com/bigwide-net/RFCs/blob/main/RFC-19-Encrypted-Submissions.md)): the source is a feed with
+([Encrypted Submissions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Encrypted-Submissions.md)): the source is a feed with
 one item, encrypted with AES-256-GCM, and the webmention has the key in a third parameter, `source_key`. Feeds
 announce it with `encryption` in their `submissions`, if the endpoint is `https`. A feed hosted elsewhere needs the new
 `submissions` element (`/comments/<feed>/submissions.(json|xml)`) for that; [proxies](#proxies) have it at once.
@@ -744,7 +744,7 @@ announce it with `encryption` in their `submissions`, if the endpoint is `https`
   source can't be read again without the key.
 - **A webmention without the key, or with a wrong one, changes nothing**: it fails with `source-key-missing` or
   `decryption-failed`, and what is published or waits stays. `encryption-unsupported` means that the file uses
-  something that RFC-19 doesn't define.
+  something that Encrypted Submissions doesn't define.
 - **Edits** need a new key each time. To delete, the author sends an encrypted feed without items, or lets the source
   answer `410`.
 - Mentions can't be encrypted.
@@ -870,7 +870,7 @@ rules:
 | `allowTables` | `table`, `thead`, `tbody`, `tr`, `td`, `th` (nesting is checked) |
 | `allowLists` | `ul`, `ol`, `li` (nesting is checked) |
 | `allowHeadlines` | `h1`–`h6` |
-| `allowCards` | [RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md#comments-and-group-posts) sharing cards, see below (off by default) |
+| `allowCards` | [Sharing and Linking](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Sharing-and-Linking.md#comments-and-group-posts) sharing cards, see below (off by default) |
 
 Any other element causes a rejection. All attributes except `a@href`, `img@src` and `img@alt` are
 removed. URLs must be absolute http(s) and at most 512 characters, and link text at most 120 characters.
@@ -879,9 +879,9 @@ of text, and 3 `<p>` plus 1 per 200. With `urlAutoLinking`, bare URLs become lin
 so this also works when `allowLinks` is off.
 
 **Sharing cards** (`allowCards`): posts and comments may share, quote and link other posts with
-[RFC-17](https://github.com/bigwide-net/RFCs/blob/main/RFC-17-Sharing-and-Linking.md) cards: a
+[Sharing and Linking](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Sharing-and-Linking.md) cards: a
 `blockquote class="sharing-card h-cite"` (plus `u-repost-of` for a share or `u-quotation-of` for a quote) at
-the top level of the content, in the patterns of RFC-17. Inside a card, its own elements are allowed, whatever
+the top level of the content, in the patterns of Sharing and Linking. Inside a card, its own elements are allowed, whatever
 the other rules say: `p` (class `p-summary`), `div` (class `e-content`, the quoted text of a quote card), `a`
 (`href`, `data-feed-href`, `data-socialspec`; classes `u-url`, `p-name`, `p-publication`, `p-author`, `h-card`),
 `span` (`p-publication`, `p-author`, `data-socialspec`), `time` (`dt-published`, `datetime`), `img` (`u-photo`,
@@ -910,19 +910,19 @@ content are kept.
 
 ## Feed extensions
 
-Every feed except the archives, which RFC-13 leaves to the feed file, describes the group's submission
+Every feed except the archives, which JSON Feed Archives leaves to the feed file, describes the group's submission
 rules. A client can post and comment using only what the feed contains. rssmention uses three
 vocabularies:
 
 - **Source**: the [RSS `source:` namespace](http://source.scripting.com/) and its JSON Feed equivalent
-  `_source`, defined in [RFC-1: Source for JSON Feeds](https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md).
-  It covers `markdown`, `accounts`, `inReplyTo` and `comments`. RFC-1 maps each `source:` element to a
+  `_source`, defined in [JSON Feed Source](https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Source.md).
+  It covers `markdown`, `accounts`, `inReplyTo` and `comments`. JSON Feed Source maps each `source:` element to a
   `_source` field, so both formats have the same content.
 - **rssmention** (`https://rssmention.bigwide.net/`): `submissions` (the endpoint and rules) and
   `commenting` (whether a post accepts comments, and whether an author wants reply mentions). In RSS these
   use the `rm:` prefix. In JSON Feed they are `_submissions` and `_commenting`, each with `about` set to
   the namespace URL.
-- **Archives**: [RFC-13](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md)'s
+- **Archives**: [JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md)'s
   `_archive` in JSON Feed, [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) in RSS. See [Archives](#archives).
 
 ### JSON Feed
@@ -959,11 +959,11 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
     "republish": "full"
   },
   "_source": {
-    "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md",
+    "about": "https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Source.md",
     "accounts": { "socialspec": "@twowavesandadot.blog" }
   },
   "_archive": {
-    "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md",
+    "about": "https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md",
     "archive_url": "https://rm.example.org/groups/twowaves/archive/posts.000002.json",
     "archive_template": "https://rm.example.org/groups/twowaves/archive/posts.{number}.json",
     "archive_size": 50
@@ -976,7 +976,7 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
     "date_published": "2026-11-04T10:00:00.000Z",
     "authors": [{ "name": "Alice" }],
     "_source": {
-      "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md",
+      "about": "https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Source.md",
       "markdown": "I think **feeds** are all we need.",
       "accounts": { "socialspec": "@alice.example.com" },
       "comments": {
@@ -1003,7 +1003,7 @@ only if its author asked for `notifyReplies: false`:
   "date_published": "2026-11-04T10:20:00.000Z",
   "authors": [{ "name": "Bob" }],
   "_source": {
-    "about": "https://github.com/bigwide-net/RFCs/blob/main/RFC-1-Source-for-JSON-Feeds.md",
+    "about": "https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Source.md",
     "accounts": { "socialspec": "@bob.example.net" },
     "inReplyTo": {
       "value": "https://rm.example.org/groups/twowaves/archive/posts.000002.json#a8Kd03XpQz",
@@ -1024,9 +1024,9 @@ only if its author asked for `notifyReplies: false`:
 | `_submissions.encryption` | feed | `["A256GCM"]`: submissions may be [encrypted](#encrypted-submissions). Missing if the endpoint isn't `https`. RSS: `<rm:encryption>A256GCM</rm:encryption>` |
 | `_submissions.tos` | feed | terms of service, if configured: `tos` in the config is an http(s) URL, or a file relative to the config (`.md`, `.txt` or `.html`) that is served at `/groups/<id>/tos.<ext>` (or `/comments/<id>/tos.<ext>`) |
 | `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `rssmention.example.json5`). `comments` also has `commentLimit`, the maximum number of comments per post, and `maxDepth` |
-| `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `url` is the mention endpoint (`…/mention`), `republish` is always `"link"`. Not part of RFC-4 yet |
+| `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `url` is the mention endpoint (`…/mention`), `republish` is always `"link"`. Not part of Feed Submissions yet |
 | `_submissions.republish` | feed | always `"full"`: submissions are republished in full in this feed |
-| `_source.accounts.socialspec` | feed, item | the group's account (feed) or the verified author account (item). RFC-1 map form |
+| `_source.accounts.socialspec` | feed, item | the group's account (feed) or the verified author account (item). JSON Feed Source map form |
 | `_source.markdown` | item | the Markdown the author submitted, if any. `content_html` is always set |
 | `_source.inReplyTo` | comment | the parent post or comment: `value` is its address (a group post's archive, else the feed that contains it, plus `#guid`), `feedUrl` that feed, `feedTitle` the feed's title (post) or the parent's title (comment, if it has one) |
 | `_source.comments.feedUrl` | item | the feed with the direct replies. Use it plus `#guid` as the target of a reply |
@@ -1034,14 +1034,14 @@ only if its author asked for `notifyReplies: false`:
 | `_source.comments.total` | post | number of comments on all levels (limit: `comments.commentLimit`) |
 | `_commenting.allowComments` | post | `false` if an admin closed the post for comments |
 | `_commenting.notifyReplies` | item | `false` if the author doesn't want reply mentions; missing otherwise |
-| `_submissions.policies.reactions` | feed | the allowed [reactions](#reactions), e.g. `"👍❤️😂"` (RFC-16) |
+| `_submissions.policies.reactions` | feed | the allowed [reactions](#reactions), e.g. `"👍❤️😂"` (Reactions) |
 | `_reactions` | post, comment, comment feed of a `feedComments` post | the counts of the [reactions](#reactions), e.g. `{"👍": 3}`; RSS: `<rm:reaction emoji="👍" count="3"/>` |
-| `_mention.republish` | mention | marks a mention, which is republished as a link only (`"link"`); RSS: `<rm:mention republish="link"/>`. Not part of RFC-4 yet |
+| `_mention.republish` | mention | marks a mention, which is republished as a link only (`"link"`); RSS: `<rm:mention republish="link"/>`. Not part of Feed Submissions yet |
 | `next_url` | feed, archive | the newest archive (feed file), the next older archive (archive) |
-| `_archive` | feed, archive, post | RFC-13, see [Archives](#archives) |
+| `_archive` | feed, archive, post | JSON Feed Archives, see [Archives](#archives) |
 
 When submitting, the client feed uses the same fields: `_source.inReplyTo`, `_source.markdown` and
-`_source.accounts`. rssmention also accepts the RFC-1 list form of `accounts`
+`_source.accounts`. rssmention also accepts the JSON Feed Source list form of `accounts`
 (`[{"service": "socialspec", "name": "@host"}]`) and `inReplyTo` as an object with `value`. A post
 can set `_commenting.allowComments: false` to start with comments disabled, and any item
 `_commenting.notifyReplies: false`.
@@ -1098,13 +1098,13 @@ RSS has no field for the total comment count, nor for indexes.
 ### Archives
 
 Every post of a group stays in an archive forever, as
-[RFC-13](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md) describes for JSON Feed
+[JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md) describes for JSON Feed
 and [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005) for RSS:
 
 - The archives are `/groups/<group>/archive/posts.<number>.(json|xml)`, numbered from `000000` for the
   oldest. Each holds 50 posts, newest first. New posts go into the newest archive; the next archive starts
   when it is full. Posts never move to another archive, so a post's address, its archive plus `#guid`,
-  never changes. rssmention uses it as `pubUrl`, in `inReplyTo` and as the `source` of RFC-11 mentions.
+  never changes. rssmention uses it as `pubUrl`, in `inReplyTo` and as the `source` of mentions.
   Archives change only when a post in them is edited or deleted, and are never deleted.
 - The posts feed holds copies of the newest 50 posts. In JSON, its `_archive` has `archive_url` (the
   newest archive, also in `next_url`), `archive_template` and `archive_size: 50`. In RSS,
@@ -1129,7 +1129,7 @@ $RSSMENTION_VAR/groups/<group>/  or  $RSSMENTION_VAR/comments/<feed>/
   comments/<post>/comments-published-<parent>.json                    direct replies to <parent>
   comments/<post>/comments-failed-<parent>.json                       latest 50 failed replies
   comments/<post>/mentions-published.json, mentions-failed.json       feeds: mentions of <post>
-  comments/<post>/reactions.json                                      RFC-16 reactions to <post> and its comments, by account;
+  comments/<post>/reactions.json                                      reactions to <post> and its comments, by account;
                                                                       the counts are in post.json
   sources.json                                                        source URL → guid (edits/deletes)
 $RSSMENTION_VAR/websub.json                                           WebSub subscriptions

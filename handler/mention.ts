@@ -1,6 +1,7 @@
 // The webmention endpoints, with source and target (form-encoded or JSON):
-//   POST /groups/:group/comment, /comments/:feed/comment   RFC-4 submissions: new posts and comments, RFC-16 reactions;
-//                                                          with source_key if they are encrypted (RFC-19)
+//   POST /groups/:group/comment, /comments/:feed/comment   submissions: new posts and comments, reactions;
+//                                                          with source_key if they are encrypted (Encrypted
+//                                                          Submissions)
 //   POST /comments/:feed/mention                           mentions of a post of the feed, republished as a link
 // Synchronous checks reject bad requests with 400; accepted submissions get 201 with a status page in
 // Location and are processed asynchronously, one at a time.
@@ -25,7 +26,7 @@ interface PendingSource {
     guid: string;
     target: string;
     mention: boolean;
-    // the source_key of each webmention that is queued or processed (RFC-19); undefined: without one
+    // the source_key of each webmention that is queued or processed (Encrypted Submissions); undefined: without one
     keys: Set<string | undefined>;
 }
 
@@ -44,8 +45,8 @@ function done(id: string, key?: string) {
 
 // In the `ai` mode, a submission that the model couldn't rate (e.g. its provider was overloaded) waits in the queue.
 // Every RERATE_INTERVAL_MS, such submissions are processed again, as if re-sent, at most RERATE_MAX_TIMES each: the
-// model may rate them now, and publish them. The key of an encrypted source (RFC-19) is gone by then, so these are
-// rated as they are in the queue, and only if the model may see them.
+// model may rate them now, and publish them. The key of an encrypted source (Encrypted Submissions) is gone by then, so
+// these are rated as they are in the queue, and only if the model may see them.
 export const RERATE_INTERVAL_MS = 10 * 60_000;
 export const RERATE_MAX_TIMES = 6;
 // By space path and guid: how often it was processed again.
@@ -107,7 +108,7 @@ async function newGuid(space: SpaceConfig, target: Target): Promise<string> {
                     || (await readMentions(space.path, target.guid, 'failed')).some(i => i.id == guid)))
                 || (await readQueue(space.path)).some(i => i.id == guid)
                 || getStatus(space.path, guid)
-                // the guid of a reaction (RFC-16), which has no item
+                // the guid of a reaction, which has no item
                 || space.reactions && await isSourceGuid(space.path, guid);
             if (!taken) return guid;
         }
@@ -124,7 +125,7 @@ async function checkTarget(space: SpaceConfig, target: Target, mention: boolean,
     if (target.kind == 'group') {
         if (!space.acceptPosts)
             throw new InvalidRequestError('This group does not accept new posts');
-        // RFC-4 restricted: the author feed's host is the author's domain (requireSocialSpec).
+        // Feed Submissions restricted: the author feed's host is the author's domain (requireSocialSpec).
         if (space.posts.restricted && !isModerator(space, new URL(source).hostname))
             throw new InvalidRequestError(`Only some authors can post to ${space.name}`);
         return;
@@ -149,12 +150,12 @@ async function checkTarget(space: SpaceConfig, target: Target, mention: boolean,
                 await writePostMeta(space.path, { ...rest, ...(externalUrl ? { externalUrl } : {}) });
             });
     }
-    // With reactions (RFC-16), only what applies to them too: whether the submission is a comment shows after fetching it.
+    // With reactions, only what applies to them too: whether the submission is a comment shows after fetching it.
     const failure = mention ? await checkMentionAllowed(space, target.guid) : await checkCommentAllowed(space, target.guid, !!space.reactions);
     if (failure) throw new InvalidRequestError(failure.text);
 }
 
-// POST …/comment: RFC-4 submissions of posts and comments.
+// POST …/comment: submissions of posts and comments.
 export function commentHandler(log: LogContext, event: IncomingHttpRequest) {
     return submit(log, event, false);
 }
@@ -203,7 +204,7 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
         guid = queued.id;
     } else if (existing) {
         // Accepted even if the rules allow neither edits nor deletes: changing notifyReplies is always
-        // allowed (RFC-4), which only shows after fetching the source.
+        // allowed (Feed Submissions), which only shows after fetching the source.
         const mentionItem = parentGuidOf(existing) ? await findMention(space.path, existing) : undefined;
         if (!!mentionItem != mention)
             throw new InvalidRequestError(mention ? 'This source was submitted as a comment; send it to the comment endpoint'

@@ -22,7 +22,7 @@ test('reply totals', () => {
     expect(replyTotal({_source: {comments: {count: -1}}})).toBeUndefined();
 });
 
-test('an "In reply to" paragraph (the former RFC-1 fallback) is ordinary content', () => {
+test('an "In reply to" paragraph (the former JSON Feed Source fallback) is ordinary content', () => {
     const item = {content_html: '<p class="without-extension-source-inreplyto">In reply to <a href="https://fb.example/g/posts.json#p1">Board</a></p><p>Hello there</p>'};
     expect(itemText(item)).toBe('In reply to Board Hello there');
     expect(itemHtml(item, 'https://fb.example/')).toBe(item.content_html);

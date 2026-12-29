@@ -1,25 +1,25 @@
 // Loads what the forum shows: /.well-known/host-meta.json of the forum's own origin (its properties,
-// boards and pages), the boards' JSON Feeds (on rssmention's host, read with CORS), the RFC-13 archives
+// boards and pages), the boards' JSON Feeds (on rssmention's host, read with CORS), the JSON Feed archives
 // on demand, and the optional /rssmention-ui-config.json.
 import { parseJsonFeed, str, type JsonFeed } from './jsonfeed';
 import { isName } from './router';
 
 const NS = 'https://bigwide.net/ns/';
-/** RFC-7: a feed of the site. On a rssmention forum, the posts feed of a group: a board. */
+/** PUPS Feeds: a feed of the site. On a rssmention forum, the posts feed of a group: a board. */
 export const FEED_REL = NS + 'feed';
-/** RFC-15 pages: Markdown files shown as pages, in the order of the links. */
+/** Site Profiles pages: Markdown files shown as pages, in the order of the links. */
 export const PAGES_REL = NS + 'pages';
-/** Their rel before RFC-15 renamed it: still read, for a transition period. */
+/** Their rel before Site Profiles renamed it: still read, for a transition period. */
 export const LEGACY_PAGES_REL = NS + 'webpup-pages';
 /** A page that is only linked (e.g. an imprint, from the footer): not in the navigation. */
 export const HIDDEN_PROP = NS + 'webpup-hidden';
 /** The forum's home page: shown above the boards on the start page, not as a page of its own. */
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
-/** RFC-15 links, shown in the header below the summary: web pages, and the profiles of other domains. */
+/** Site Profiles links, shown in the header below the summary: web pages, and the profiles of other domains. */
 export const WEB_LINK_REL = NS + 'web-link';
 export const PROFILE_LINK_REL = NS + 'profile-link';
 
-/** The host-meta.json properties rssmention-ui uses (RFC-6, Site properties). */
+/** The host-meta.json properties rssmention-ui uses (PUPS, Site properties). */
 export interface SiteProps {
     name?: string;
     title?: string;
@@ -53,7 +53,7 @@ export interface SitePage extends MarkdownFile {
     hidden: boolean;
 }
 
-/** RFC-13 archives of a feed file: the URL of archive n is template with {number} = n, padded to six
+/** JSON Feed archives of a feed file: the URL of archive n is template with {number} = n, padded to six
  *  digits. Without a template, only the newest archive's URL is known (and next_url leads further). */
 export interface Archives {
     newest: number;
@@ -75,7 +75,7 @@ export interface Board {
     archives?: Archives;
 }
 
-/** An RFC-15 link. A web link's text is its label, else its URL; a profile link's text is its domain, with
+/** A Site Profiles link. A web link's text is its label, else its URL; a profile link's text is its domain, with
  *  the label in front of it. */
 export interface SiteLink {
     kind: 'web' | 'profile';
@@ -97,7 +97,7 @@ export interface Site {
     pages: SitePage[];
     homepage?: MarkdownFile;
     footer?: MarkdownFile;
-    /** RFC-15 web and profile links, in the order of host-meta.json. */
+    /** Site Profiles web and profile links, in the order of host-meta.json. */
     links: SiteLink[];
 }
 
@@ -230,7 +230,7 @@ function uniqueName(base: string, names: Set<string>): string {
 
 const ARCHIVE_NUMBER = '{number}';
 
-/** The archives of a feed file with RFC-13 _archive (archive_url, archive_template, archive_size). */
+/** The archives of a feed file with JSON Feed Archives _archive (archive_url, archive_template, archive_size). */
 export function archivesOf(json: JsonFeed, base: string): Archives | undefined {
     const a = props(json._archive);
     const newestUrl = httpUrl(a.archive_url, base);
@@ -281,7 +281,7 @@ export function loadArchive(board: Board, n: number): Promise<JsonFeed | undefin
     return url ? loadFeed(url) : Promise.resolve(undefined);
 }
 
-/** A feed that visitors can read: RFC-10 `public` (no access property) or `optional`. `restricted`,
+/** A feed that visitors can read: Restricted Feeds `public` (no access property) or `optional`. `restricted`,
  *  `personal` and unknown levels, e.g. the moderation queues, need an identity token that a browser hasn't. */
 const readable = (link: HostMetaLink) => [undefined, 'public', 'optional'].includes(link.properties?.[NS + 'access'] as string | undefined);
 
@@ -303,7 +303,7 @@ export function boardLinks(hm: HostMeta | undefined, origin: string, language?: 
     return boards;
 }
 
-/** The RFC-15 links, in their order: web links to http(s) URLs, profile links to domains (the origin
+/** The Site Profiles links, in their order: web links to http(s) URLs, profile links to domains (the origin
  *  https://<domain>/, where the profile is, as rssmention-ui has no profile view of its own). Each URL and each
  *  domain once. */
 export function siteLinks(hm: HostMeta | undefined, language?: string): SiteLink[] {

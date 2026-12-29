@@ -1,8 +1,8 @@
-// Checking RFC-10 identity tokens: short-lived JWTs (RFC 9068, RS256) that the issuer of a user's domain
+// Checking identity tokens: short-lived JWTs (RFC 9068, RS256) that the issuer of a user's domain
 // signs to prove to rssmention that the domain's owner acts, e.g. a moderator who reads the moderation
 // queue or approves a submission. The issuer is found from the domain in `sub`: its host-meta.json has
 // a link to the JWK Set with the keys, which also names the issuer that `iss` must equal. The issuer may
-// be a PUPS server (RFC-6) or anything else that the domain names there.
+// be a PUPS server (PUPS) or anything else that the domain names there.
 // The cheap checks come first, so that a bad token never makes the server fetch anything.
 import { createPublicKey, KeyObject, verify } from 'crypto';
 import { isIP } from 'net';
@@ -12,7 +12,7 @@ import { log as rootLog } from './log';
 import { time } from './server-common';
 
 // The link in host-meta.json to the JWK Set of the domain's identity tokens, and the link's property with
-// the issuer (RFC-10 "Announcing the keys").
+// the issuer (Identity Tokens "Announcing the keys").
 export const IDENTITY_KEYS_REL = 'https://bigwide.net/ns/identity-keys';
 export const ISSUER_PROP = 'https://bigwide.net/ns/issuer';
 // Seconds of clock skew allowed for exp and iat.
@@ -202,7 +202,8 @@ function subjectHost(sub: unknown): string | undefined {
 }
 
 /**
- * Checks an identity token for one of the `audiences` (the server's origins), as RFC-10 "Checking a token" describes.
+ * Checks an identity token for one of the `audiences` (the server's origins), as Identity Tokens "Checking a token"
+ * describes.
  * `read` says whether the request is a GET or HEAD of a feed, the only use for read tokens. Throws
  * IdentityError.
  */

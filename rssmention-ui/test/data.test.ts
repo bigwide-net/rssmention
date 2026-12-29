@@ -31,7 +31,7 @@ describe('boards', () => {
         ]);
     });
 
-    test('links: no feeds that visitors can\'t read (RFC-10 restricted, personal, unknown levels)', () => {
+    test('links: no feeds that visitors can\'t read (Restricted Feeds: restricted, personal, unknown levels)', () => {
         const feed = (name: string, access?: string) =>
             ({rel: NS + 'feed', type: 'application/feed+json', href: `https://fb.example/groups/${name}/posts.json`, ...access && {properties: {[NS + 'access']: access}}});
         const links = boardLinks({links: [feed('a'), feed('b', 'public'), feed('c', 'optional'), feed('d', 'restricted'), feed('e', 'personal'), feed('f', 'secret'),
@@ -40,7 +40,7 @@ describe('boards', () => {
     });
 });
 
-describe('RFC-13 archives', () => {
+describe('JSON Feed archives', () => {
     const feed = (a: object) => ({version: 'https://jsonfeed.org/version/1.1', items: [], _archive: a});
 
     test('with a template', () => {
@@ -67,7 +67,7 @@ test('config', () => {
     expect(configOf('{"embeds": "consent", "theme-selector": true}')).toEqual({embeds: 'consent', themeSelector: true});
 });
 
-describe('RFC-15 links', () => {
+describe('Site Profiles links', () => {
     const WEB = 'https://bigwide.net/ns/web-link', PROFILE = 'https://bigwide.net/ns/profile-link';
 
     it('lists web and profile links in their order, each URL and each domain once', () => {

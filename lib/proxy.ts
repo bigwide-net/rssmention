@@ -6,10 +6,10 @@
  *   the source's hubs and self link (JSON Feed `hubs` and `feed_url`, RSS `<atom:link rel="hub|self">`);
  * - `comments`: each post's replies feed with its comment count (`_source.comments`, `<source:comments>`), and
  *   `allowComments: false` for the posts that the admin closed;
- * - `reactions`, `shares`: each post's RFC-16 reaction counts and RFC-17 share count.
+ * - `reactions`, `shares`: each post's reaction counts and share count.
  *
- * With any of `comments`, `reactions` and `shares`, the feed also gets the RFC-4 submissions element (where
- * comments, reactions and mentions go). If the feed takes mentions, it also gets the RFC-11 mention endpoint of its
+ * With any of `comments`, `reactions` and `shares`, the feed also gets the submissions element (where
+ * comments, reactions and mentions go). If the feed takes mentions, it also gets the mention endpoint of its
  * items (`_mentions`, in RSS `<atom:link rel="https://bigwide.net/ns/mention">`), and in RSS a webmention link to
  * it, if the feed has no webmention link.
  *
@@ -37,10 +37,10 @@ import { feedHub } from './websub';
 // Whether the proxy adds the submissions element: it tells readers where comments, reactions and mentions go.
 export const hasSubmissions = (add: ProxyAdditions) => add.comments || add.reactions || add.shares;
 
-// Whether the proxy declares the mention endpoint of the feed's items (RFC-11 "In the feed").
+// Whether the proxy declares the mention endpoint of the feed's items (Mentions "In the feed").
 const declaresMentions = (space: SpaceConfig) => space.acceptMentions && hasSubmissions(space.proxy!.add);
 
-export const MENTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-11-Mentions.md';
+export const MENTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/Interactions/Mentions.md';
 
 // The source can't be read, or is not a feed of its format.
 export class ProxyError extends HttpError {

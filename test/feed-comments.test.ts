@@ -223,7 +223,7 @@ describe('feedComments', () => {
             expect((await comment(`${BOB}#c2`, `${BLOG_JSON}#nope`)).body.message).toContain('could not be found');
         });
 
-        describe('RFC-13 archives', () => {
+        describe('JSON Feed archives', () => {
             const ARCHIVE = 'https://blog.example/feed/feed.000001.json';
             const archive = (items: any[], extra: any = {}) =>
                 blogFeed(items, { _archive: { updates_url: BLOG_JSON, number: 1 }, next_url: 'https://blog.example/feed/feed.000000.json', ...extra });
@@ -395,7 +395,7 @@ describe('feedComments', () => {
             expect((await mention(`${CAROL}#cp2`, `${BLOG_XML}#post-42`)).body.message).toBe('Comments and mentions are disabled for this post');
         });
 
-        it('counts mentions as RFC-17 shares on the comment feed of the post', async () => {
+        it('counts mentions as shares on the comment feed of the post', async () => {
             expect((await feed('/comments/blog/post/post-42.json'))._shares).toBeUndefined();
             const card = `<blockquote class="sharing-card h-cite u-repost-of" cite="${POST_URL}"><p><strong>` +
                 `<a class="u-url p-name" href="${POST_URL}" data-feed-href="${BLOG_JSON}#post-42">Blog post</a></strong></p></blockquote><p>Read this.</p>`;

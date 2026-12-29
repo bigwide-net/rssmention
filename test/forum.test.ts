@@ -172,7 +172,7 @@ describe('forums', () => {
             await hostMeta({ Host: 'c.example' }).expect(404);
         });
 
-        it('says who may post to each group (RFC-4 posting): everybody, the moderators, or nobody', async () => {
+        it('says who may post to each group (Feed Submissions posting): everybody, the moderators, or nobody', async () => {
             setConfig(parse([{ host: 'a.example', name: 'Forum A' }], { groups: {
                 a: group('Group A'),
                 b: { ...group('Group B'), submissionRules: { posts: { restricted: true } } },

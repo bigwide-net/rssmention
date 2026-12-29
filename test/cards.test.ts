@@ -8,7 +8,7 @@ const rules: CommentRules = { ...config.groups.g.comments, minLength: 0, allowCa
 const PAGE = 'https://slowweb.example.org/2026/12/rss-moment';
 const ITEM = 'https://slowweb.example.org/feed.json#rss-moment';
 
-// The patterns of RFC-17.
+// The patterns of Sharing and Linking.
 const share = `<blockquote class="sharing-card h-cite u-repost-of" cite="${PAGE}">` +
     `<img class="u-photo" src="https://tim.example.com/cards/rss.jpg" alt="" width="1200" height="630">` +
     `<p><a class="p-publication" href="https://slowweb.example.org/" data-feed-href="https://slowweb.example.org/feed.json">The Slow Web Journal</a>` +
@@ -34,7 +34,7 @@ function failure(html: string, r = rules) {
     return result;
 }
 
-describe('RFC-17 sharing cards (allowCards)', () => {
+describe('sharing cards (allowCards)', () => {
     it('accepts the three patterns as they are, with commentary', () => {
         expect(ok(`${share}<p>Good overview.</p>`)).toBe(`${share}<p>Good overview.</p>`);
         expect(ok(`${quote}<p>This stuck with me.</p>`)).toBe(`${quote}<p>This stuck with me.</p>`);
@@ -125,7 +125,7 @@ describe('sharingCards()', () => {
     });
 });
 
-describe('the mention endpoint of a feed (RFC-11, for RFC-17 notifications)', () => {
+describe('the mention endpoint of a feed (Mentions, for Sharing and Linking notifications)', () => {
     it('is read from _mentions in JSON Feed and from the atom:link in RSS', () => {
         expect(parseFeed('{"version":"https://jsonfeed.org/version/1.1","_mentions":{"url":"https://in.example/m"},"items":[]}').mentionEndpoint)
             .toBe('https://in.example/m');

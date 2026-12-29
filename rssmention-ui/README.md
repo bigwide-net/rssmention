@@ -4,21 +4,21 @@ A single-page website for a [rssmention](../README.md) forum, rendered in the vi
 forum's `/.well-known/host-meta.json` and the JSON Feeds it lists, without any server code. It is to
 rssmention what [webpup](https://github.com/bigwide-net/webpup) is to a PUPS domain:
 
-- the forum's **header**: banner, avatar, name, summary and links (RFC-15 site properties and links of `host-meta.json`);
+- the forum's **header**: banner, avatar, name, summary and links (Site Profiles site properties and links of `host-meta.json`);
 - the **start page**: the forum's home page (Markdown) and its boards, each with its newest post;
 - a **board**: its posts as a list of threads (title or excerpt, author, time, number of comments), with
-  archive pages for older posts ([RFC-13](https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md));
+  archive pages for older posts ([JSON Feed Archives](https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md));
   **Follow** (the reader-independent follow dialog, with the board's JSON Feed and a link to switch to
   its RSS version) and **New post**;
 - a **post**: rendered like Downread's reader (images, audio and video, embeds), then its **comment tree**:
   nested, collapsible, with permalinks, mentions shown as links, and **Reply** under every post and comment;
-  the **reactions** to posts and comments ([RFC-16](https://github.com/bigwide-net/RFCs/blob/main/RFC-16-Reactions.md)):
+  the **reactions** to posts and comments ([Reactions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md#reactions)):
   where the board allows one or two reactions, each with its count; otherwise the total with the three most
   frequent ones, which opens a popup with all of them by count. The forum shows reactions, but can't send them;
 - **pages**: further Markdown files registered in `host-meta.json`, as tabs;
 - optionally a **theme selector** with six themes to try.
 
-Posting works as everywhere in rssmention ([RFC-4](https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md)):
+Posting works as everywhere in rssmention ([Feed Submissions](https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md)):
 from the author's own feed, with a webmention. **Reply** and **New post** open a panel that recommends a
 feed reader that supports rssmention, like [Downread](https://downread.com/) (`READER` in `src/reply.ts`),
 and tells people to add the forum's `@host` there. Behind **Technical details**, for those who post from a
@@ -96,7 +96,7 @@ it). The answer is kept in the browser's localStorage for 7 days.
 - The boards' feeds (rssmention's posts feeds): `_submissions` (where and how to post), `_archive`
   (`archive_url`, `archive_template`, `archive_size`), and per item `_source.comments` (`feedUrl`,
   `count`, `total`), `_source.markdown`, `_source.accounts.socialspec` (the author's handle, linked to
-  their domain), `_commenting.allowComments` and `_reactions` (RFC-16 counts; `_submissions.policies.reactions`
+  their domain), `_commenting.allowComments` and `_reactions` (reaction counts; `_submissions.policies.reactions`
   says which reactions the board allows). Archives are loaded when a page needs them.
 - The **comment feeds**: every post and comment has a feed of its direct replies (`_source.comments.feedUrl`).
   A post page loads its tree breadth first, six feeds at a time and at most 40 in all; replies beyond that
@@ -158,7 +158,7 @@ maximum depth, a titleless post, a closed post, a home page and a rules page.
 TypeScript in `src/`, bundled with esbuild:
 
 - `router.ts`: the URL scheme (both styles), detecting the server's style, navigation without reload.
-- `data.ts`: `host-meta.json`, the boards, RFC-13 archives, pages, the config; the feed cache.
+- `data.ts`: `host-meta.json`, the boards, JSON Feed archives, pages, the config; the feed cache.
 - `jsonfeed.ts`: JSON Feed items with rssmention's extensions, as posts of postviewer; excerpts.
 - `view.ts`: header, navigation, start page, pages, footer; `board.ts`: the thread list and archive
   pages; `post.ts`: the post page; `comments.ts`: loading and rendering the comment tree;

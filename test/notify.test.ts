@@ -43,7 +43,7 @@ describe('mentionEndpointOf()', () => {
     });
 });
 
-describe('sending RFC-11 mentions', () => {
+describe('sending mentions', () => {
     const G = 'https://rm.example/groups/twowaves';
     const C = 'https://rm.example/comments/blog';
     const ALICE = 'https://alice.example/feed.xml';
@@ -129,7 +129,7 @@ describe('sending RFC-11 mentions', () => {
         return guid;
     }
 
-    describe('for sharing cards (RFC-17)', () => {
+    describe('for sharing cards (Sharing and Linking)', () => {
         const DANA = 'https://dana.example/feed.json';
         const ITEM = `${DANA}#d%201`;
         const card = (kind: string, feedHref?: string, account = '') =>
@@ -181,7 +181,7 @@ describe('sending RFC-11 mentions', () => {
             const post = await publishPost();
             expect(sent).toEqual([]);
             const c1 = await publishComment(bobComment('c1', `${G}/posts.json#${post}`), `${G}/posts.json#${post}`);
-            // The post's RFC-13 address: its archive plus #guid
+            // The post's JSON Feed Archives address: its archive plus #guid
             const target = `${G}/archive/posts.000000.json#${post}`;
             expect(sent).toEqual([{ endpoint: endpoint('alice.example'), source: `${G}/comments/${post}/comments.json#${c1}`, target }]);
             expect((await findComment('groups/twowaves', c1))?._rssmention.mentioned).toEqual([{ host: 'alice.example', target }]);

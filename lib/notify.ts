@@ -1,5 +1,5 @@
-// RFC-11 mentions for republished posts and comments: rssmention publishes them, so it notifies the
-// people they share, quote or link (RFC-17 cards, sent to the mention endpoint of the shared item's feed or of
+// mentions for republished posts and comments: rssmention publishes them, so it notifies the
+// people they share, quote or link (sharing cards, sent to the mention endpoint of the shared item's feed or of
 // its author), answer (reply mentions to the author of the answered item, unless it has notifyReplies:
 // false) and name (@host handles in the text). Endpoints are found in the domain's host-meta.json.
 // Sending never delays publishing. Each account is notified at most once per item: failed deliveries
@@ -17,7 +17,7 @@ import { findComment, findPublishedPost, readPostMeta, SentMention, StoredItem, 
 import { parentRef } from './urls';
 
 export { MENTION_REL };
-// RFC-11: senders should notify at most 20 accounts per post.
+// The Mentions RFC: senders should notify at most 20 accounts per post.
 export const MAX_MENTIONED_ACCOUNTS = 20;
 export const MAX_HOST_META_BYTES = 64 * 1024;
 export const MAX_DISCOVERY_REDIRECTS = 3;
@@ -35,7 +35,7 @@ export const notifyDeps = {
 
 // ---- handles ----
 
-// RFC-11 handles: @ and a host name with at least two labels, the last one starting with a letter. Not
+// handles: @ and a host name with at least two labels, the last one starting with a letter. Not
 // preceded by a letter, digit or one of ._-+/@ (e-mail addresses), not followed by a letter, digit,
 // one of -_/@ (fediverse addresses, paths), or a dot and a letter or digit.
 const HANDLE_RE = /(?<![\p{L}\p{N}._\-+/@])@((?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}(?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)(?![\p{L}\p{N}_\-/@]|\.[\p{L}\p{N}])/gu;
@@ -73,7 +73,7 @@ async function answeredAuthor(space: SpaceConfig, parentGuid: string): Promise<{
         return { host: accountHost(parent?._source?.accounts?.socialspec), notify: parent?._rssmention.notifyReplies !== false };
     }
     // A post of a feed hosted elsewhere: its own account; else the feed's, unless the feed announces
-    // submissions (RFC-11: its posts may be by many people); then the owner's account from the config.
+    // submissions (the Mentions RFC: its posts may be by many people); then the owner's account from the config.
     const external = (await readPostMeta(space.path, parentGuid))?.external;
     if (external === undefined) return { notify: false };
     const found = await checkFeedPost(space, external);
@@ -82,7 +82,7 @@ async function answeredAuthor(space: SpaceConfig, parentGuid: string): Promise<{
     return { host: accountHost(account), notify: found.item.notifyReplies !== false };
 }
 
-// The id in an item address (feed URL + # + id), decoded (RFC-17).
+// The id in an item address (feed URL + # + id), decoded (Sharing and Linking).
 function itemIdOf(address: string): string | undefined {
     const i = address.indexOf('#');
     try {
@@ -93,8 +93,8 @@ function itemIdOf(address: string): string | undefined {
 }
 
 /**
- * The recipient of the notification for a card (RFC-17, "Notifying the author", the RFC-11 way): the mention
- * endpoint of the shared item's feed, else the mention endpoint of the author's domain, with the author's
+ * The recipient of the notification for a card (Sharing and Linking, "Notifying the author", the Mentions RFC way): the
+ * mention endpoint of the shared item's feed, else the mention endpoint of the author's domain, with the author's
  * account from the card's data-socialspec, else the item's own, else the feed's if the feed has no submissions.
  * The target is the card's item address; cards without one notify no one (rssmention sends no classic webmentions).
  */
@@ -117,10 +117,10 @@ async function cardRecipient(card: SharingCard): Promise<SentMention | undefined
 }
 
 /**
- * The mentions a published post or comment needs: one for the post of every share, quote and link card (RFC-17),
- * a reply mention to the author of the item it answers, and a mention by name for every handle in its text. Never
- * its own author; each domain once, in this order (RFC-17: a share or quote, else a link, else a reply or a
- * mention by name); at most MAX_MENTIONED_ACCOUNTS.
+ * The mentions a published post or comment needs: one for the post of every share, quote and link card (Sharing and
+ * Linking), a reply mention to the author of the item it answers, and a mention by name for every handle in its text.
+ * Never its own author; each domain once, in this order (Sharing and Linking: a share or quote, else a link, else a
+ * reply or a mention by name); at most MAX_MENTIONED_ACCOUNTS.
  */
 export async function recipientsFor(space: SpaceConfig, item: StoredItem): Promise<SentMention[]> {
     const self = accountHost(item._source?.accounts?.socialspec);
@@ -172,7 +172,7 @@ function httpsEndpoint(href: unknown): string | undefined {
     }
 }
 
-// The first link with the RFC-11 relation in the JSON form of host-meta, if it is an absolute https URL.
+// The first link with the Mentions RFC relation in the JSON form of host-meta, if it is an absolute https URL.
 export function mentionEndpointOf(hostMeta: any): string | undefined {
     const links = Array.isArray(hostMeta?.links) ? hostMeta.links : [];
     return httpsEndpoint(links.find((l: any) => l && typeof l == 'object' && l.rel == MENTION_REL)?.href);
@@ -271,7 +271,7 @@ async function storeMentioned(space: SpaceConfig, guid: string, mentioned: SentM
  * account is notified at most once per item, and at most MAX_MENTIONED_ACCOUNTS over all versions.
  */
 export function notifyPublished(space: SpaceConfig, guid: string, previous: SentMention[] = []): void {
-    // RFC-18: others couldn't read the comments of a restricted feed, and would learn who comments there.
+    // Restricted Feeds: others couldn't read the comments of a restricted feed, and would learn who comments there.
     if (!getConfig().sendMentions || space.proxy?.restricted) return;
     track((async () => {
         const item = await findPublishedItem(space, guid);

@@ -19,8 +19,8 @@ const ALICE = 'https://alice.example/feed.xml';
 const BOB = 'https://bob.example/feed.json';
 const AUD = 'https://rm.example';
 
-// RFC-10 issuers: each host's host-meta.json links its JWK Set and names its issuer. pupsonly.example has a
-// PUPS server (RFC-6) that issues no identity tokens, and nometa.example no host-meta.json at all.
+// Identity Tokens issuers: each host's host-meta.json links its JWK Set and names its issuer. pupsonly.example has a
+// PUPS server (PUPS) that issues no identity tokens, and nometa.example no host-meta.json at all.
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const otherKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const documents = (host: string): Record<string, any> => ({
@@ -233,7 +233,7 @@ describe('moderation queue', () => {
     });
 
     describe('the queue feed', () => {
-        it('links to the source of a submission, but not to an encrypted one (RFC-19)', async () => {
+        it('links to the source of a submission, but not to an encrypted one (Encrypted Submissions)', async () => {
             const { guid } = await submitPost();
             expect((await queue()).body.items[0].content_html).toContain(`<a href="${ALICE}">Post from @alice.example</a>`);
             const [item] = await readQueue('groups/twowaves');
@@ -262,7 +262,7 @@ describe('moderation queue', () => {
             }
         });
 
-        it('is a JSON Feed with RFC-9 actions for each submission', async () => {
+        it('is a JSON Feed with feed actions for each submission', async () => {
             const { guid } = await submitPost({ markdown: undefined, html: `<p class="without-extension-source-inreplyto">In reply to <a href="${G}/posts.xml">Their fallback</a></p>`
                 + '<p>My first post</p><p class="without-extension-actions">sneaky</p>' });
             const res = await queue();
@@ -293,7 +293,8 @@ describe('moderation queue', () => {
             ]);
             expect(item.content_html).toContain('class="without-extension-actions"');
             expect(item.content_html).not.toContain('sneaky');
-            // A submitted "In reply to" line (the former RFC-1 fallback) is ordinary content, and nothing is added.
+            // A submitted "In reply to" line (the former JSON Feed Source fallback) is ordinary content, and nothing is
+            // added.
             expect(item.content_html).toMatch(/^<p>In reply to <a href="[^"]+">Their fallback<\/a><\/p><p>My first post<\/p><p class="without-extension-actions">/);
         });
 
@@ -497,7 +498,7 @@ describe('moderation queue', () => {
         });
     });
 
-    describe('restricted posts (RFC-4) with an optional identity token', () => {
+    describe('restricted posts (Feed Submissions) with an optional identity token', () => {
         const feed = (t?: string, format = 'json') => {
             const req = request(app).get(`/groups/twowaves/posts.${format}`);
             return t ? req.set('Authorization', `Bearer ${t}`) : req;
@@ -679,7 +680,7 @@ describe('moderation queue', () => {
     it('never publishes actions of submissions', async () => {
         setup({ mode: 'auto' });
         sources[ALICE] = { status: 200, body: jsonFeed([{ ...alicePost(), inReplyTo: `${G}/posts.json` }])
-            .replace('"_source"', '"_actions":{"about":"https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md","actions":[{"type":"button","label":"Win","action":"https://evil.example/"}]},"_source"') };
+            .replace('"_source"', '"_actions":{"about":"https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/Feed-Actions.md","actions":[{"type":"button","label":"Win","action":"https://evil.example/"}]},"_source"') };
         expect((await submit(ALICE, `${G}/posts.xml`)).status).toMatchObject({ status: 'success' });
         const res = await request(app).get('/groups/twowaves/posts.json');
         expect(res.text).not.toContain('_actions');

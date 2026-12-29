@@ -1,7 +1,7 @@
 // JSON Feed 1.1 (https://www.jsonfeed.org/version/1.1/) with the extensions rssmention writes:
-// _source (RFC-1: markdown, accounts, inReplyTo, comments), _commenting and _submissions (RFC-4),
-// _mention (rssmention), _archive (RFC-13), _reactions (RFC-16). Items become the Post objects that postviewer
-// (bigwide-net/lib) renders.
+// _source (JSON Feed Source: markdown, accounts, inReplyTo, comments), _commenting and _submissions (Feed Submissions),
+// _mention (rssmention), _archive (JSON Feed Archives), _reactions (Reactions). Items become the Post objects that
+// postviewer (bigwide-net/lib) renders.
 import { renderMarkdown } from '@lib/postviewer/src/markdown';
 import type { ExternalScript, Post, PostInReplyTo } from '@lib/postviewer/src/types';
 
@@ -19,7 +19,7 @@ export interface JsonFeedAttachment {
     duration_in_seconds?: number;
 }
 
-/** source:comments (RFC-1): the feed of an item's direct replies. `count`: direct replies,
+/** source:comments (JSON Feed Source): the feed of an item's direct replies. `count`: direct replies,
  *  `total`: replies at all levels (rssmention gives it for posts only). */
 export interface SourceComments {
     feedUrl?: string;
@@ -53,26 +53,26 @@ export interface JsonFeedItem {
     _commenting?: {allowComments?: boolean, notifyReplies?: boolean};
     _mention?: {republish?: string};
     _archive?: {index?: number};
-    /** RFC-16: emoji -> number of reactions, in the order to show. */
+    /** The Reactions RFC: emoji -> number of reactions, in the order to show. */
     _reactions?: Record<string, unknown>;
 }
 
-/** RFC-4 submission policies of one kind (posts or comments), as far as the UI uses them. */
+/** submission policies of one kind (posts or comments), as far as the UI uses them. */
 export interface Policies {
     title?: 'none' | 'optional' | 'required';
     maxDepth?: number;
     allowEdit?: boolean;
     allowDelete?: boolean;
     requireSocialSpec?: boolean;
-    /** RFC-5: whether bare URLs in the text become links. */
+    /** Comment HTML: whether bare URLs in the text become links. */
     urlAutoLinking?: boolean;
 }
 
-/** RFC-4 _submissions: where and how to post. */
+/** Feed Submissions _submissions: where and how to post. */
 export interface Submissions {
     url?: string;
     tos?: string;
-    /** reactions: RFC-16, the allowed emoji as one string. */
+    /** reactions: Reactions, the allowed emoji as one string. */
     policies?: {posts?: Policies, comments?: Policies, mentions?: {url?: string}, reactions?: unknown};
 }
 
@@ -118,7 +118,7 @@ function markdownToHtml(markdown: string, base: string): string {
     return div.innerHTML;
 }
 
-/** The vendor scripts that the embeds in a post body need (RFC-2, Script embeds). */
+/** The vendor scripts that the embeds in a post body need (Feed HTML, Script embeds). */
 const EMBED_MARKERS: [RegExp, ExternalScript][] = [
     [/class=["'][^"']*\btwitter-tweet\b/, 'x-widget'],
     [/class=["'][^"']*\btiktok-embed\b/, 'tiktok-embed'],
@@ -145,7 +145,7 @@ const kindOf = (a: JsonFeedAttachment) => a.mime_type?.split('/')[0].toLowerCase
 export const itemAttachments = (item: JsonFeedItem): JsonFeedAttachment[] =>
     (Array.isArray(item.attachments) ? item.attachments : []).filter(a => str(a?.url));
 
-/** The item's author: name, home page and SocialSpec handle (RFC-1 accounts, without the '@'). */
+/** The item's author: name, home page and SocialSpec handle (JSON Feed Source accounts, without the '@'). */
 export function itemAuthor(item: JsonFeedItem): {name?: string, url?: string, handle?: string} {
     const authors = Array.isArray(item.authors) ? item.authors : item.author ? [item.author] : [];
     const author = authors.find(a => str(a?.name));
@@ -159,7 +159,7 @@ export function itemAuthor(item: JsonFeedItem): {name?: string, url?: string, ha
 }
 
 /** The body as HTML: content_html, else the Markdown of _source.markdown
- *  (RFC-1), else content_text. Relative URLs are resolved against `base`. Not sanitized: postviewer does
+ *  (JSON Feed Source), else content_text. Relative URLs are resolved against `base`. Not sanitized: postviewer does
  *  that when it renders. */
 export function itemHtml(item: JsonFeedItem, base: string): string {
     const markdown = str(item._source?.markdown);
@@ -209,7 +209,7 @@ export function replyTotal(item: JsonFeedItem): number | undefined {
     return total != undefined && (count == undefined || total >= count) ? total : count;
 }
 
-/** Whether the item accepts replies (RFC-4 allowComments, true unless it says false). */
+/** Whether the item accepts replies (Feed Submissions allowComments, true unless it says false). */
 export const allowsComments = (item: JsonFeedItem) => item._commenting?.allowComments != false;
 
 export const isMention = (item: JsonFeedItem) => !!item._mention && typeof item._mention == 'object';

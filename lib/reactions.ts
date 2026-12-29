@@ -1,10 +1,10 @@
-// RFC-16 reactions: the allowed emoji of a space, how a submission is told apart from a comment, and the counts
+// reactions: the allowed emoji of a space, how a submission is told apart from a comment, and the counts
 // that the feeds show. A reaction is a submission whose visible text is one allowed emoji; an empty one removes the
 // account's reaction. Each account has at most one reaction per post or comment.
 import { graphemes, visibleText } from './content';
 import type { SourceItem } from './feed-parse';
 
-// Reactions that a space may allow; readers may show only the first 20 (RFC-16).
+// Reactions that a space may allow; readers may show only the first 20 (Reactions).
 export const MAX_REACTIONS = 20;
 
 /** A reaction without variation selectors and skin tone modifiers: ❤ and ❤️ are the same reaction, and so are 👍 and 👍🏽. */
@@ -23,8 +23,8 @@ export const matchReaction = (reactions: string[], text: string) =>
     reactions.find(r => normalizeReaction(r) == normalizeReaction(text));
 
 /**
- * What a submission to a space with reactions is, by its visible text (RFC-5), counted in grapheme clusters: empty
- * is a removal of the account's reaction, one character a reaction (`text`), more a comment. Titles don't count.
+ * What a submission to a space with reactions is, by its visible text (Comment HTML), counted in grapheme clusters:
+ * empty is a removal of the account's reaction, one character a reaction (`text`), more a comment. Titles don't count.
  */
 export function classifySubmission(src: SourceItem): { type: 'comment' } | { type: 'removal' } | { type: 'reaction', text: string } {
     const text = visibleText({ markdown: src.markdown, html: src.html, text: src.text });

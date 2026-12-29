@@ -326,7 +326,7 @@ describe('rssmention API', () => {
                     about: expect.any(String),
                     markdown: 'Comment c1',
                     accounts: { socialspec: '@bob.example' },
-                    // the post's RFC-13 address: its archive plus #guid
+                    // the post's JSON Feed Archives address: its archive plus #guid
                     inReplyTo: { value: `${G}/archive/posts.000000.json#${post}`, feedUrl: `${G}/archive/posts.000000.json`, feedTitle: 'Two Waves RSS Discussion' },
                     comments: { feedUrl: `${G}/comments/${post}/${guid}/comments.json`, count: 0 },
                 },
@@ -373,7 +373,7 @@ describe('rssmention API', () => {
             expect(xml).not.toContain('In reply to');
         });
 
-        it('treats a submitted "In reply to" line (the former RFC-1 fallback) as ordinary content', async () => {
+        it('treats a submitted "In reply to" line (the former JSON Feed Source fallback) as ordinary content', async () => {
             const html = `<p class="without-extension-source-inreplyto">In reply to <a href="${G}/posts.xml">G</a></p><p>Hi</p>`;
             const post = await publishPost({ markdown: undefined, html });
             const [p] = (await feed('/groups/twowaves/posts.json')).items;
@@ -529,7 +529,7 @@ describe('rssmention API', () => {
             expect(posts.items[0]._archive).toEqual({ index: 50 });
             expect(posts.next_url).toBe(`${A}.000001.json`);
             expect(posts._archive).toEqual({
-                about: 'https://github.com/bigwide-net/RFCs/blob/main/RFC-13-JSON-Feed-Archives.md',
+                about: 'https://github.com/bigwide-net/RFCs/blob/main/Feed-Extensions/JSON-Feed-Archives.md',
                 archive_url: `${A}.000001.json`, archive_template: `${A}.{number}.json`, archive_size: 50,
             });
 

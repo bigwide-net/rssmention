@@ -20,7 +20,7 @@ const BOB = 'https://bob.example/feed.json';
 const CAROL = 'https://carol.example/feed.xml';
 const REACTIONS = '👍❤️😂';
 
-describe('reactions (RFC-16)', () => {
+describe('reactions', () => {
     describe('the policy', () => {
         it('splits the policy into grapheme clusters, without whitespace and repeats', () => {
             expect(parseReactions('👍 ❤️😂👨‍👩‍👧 👍🏽❤')).toEqual(['👍', '❤️', '😂', '👨‍👩‍👧']);

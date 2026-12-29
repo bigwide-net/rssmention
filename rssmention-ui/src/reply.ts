@@ -1,11 +1,11 @@
 // "Reply" and "New post": rssmention takes posts and comments as items of the author's own feed plus a
-// webmention (RFC-4). Readers that support rssmention do that for their users, so the panel recommends
+// webmention (Feed Submissions). Readers that support rssmention do that for their users, so the panel recommends
 // one, with the forum's @host. Behind "Technical details": what any feed needs, the address to reply to
 // (inReplyTo and the webmention's target) and the endpoint, each with a Copy button.
 import { addHtml, newHtml } from '@lib/postviewer/src/dom';
 import type { Submissions } from './jsonfeed';
 
-export const RFC4_URL = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-4-Feed-Submissions.md';
+export const FEED_SUBMISSIONS_URL = 'https://github.com/bigwide-net/RFCs/blob/main/Interactions/Feed-Submissions.md';
 
 /** A guid in a URL fragment, encoded as rssmention does (lib/urls.ts encodeGuid). */
 export const encodeGuid = (guid: string) => encodeURI(guid).replace(/#/g, '%23');
@@ -40,7 +40,7 @@ function copyRow(label: string, value: string): HTMLElement {
 export const READER = {name: 'Downread', url: 'https://downread.com/'};
 
 /** The panel for replying to `target` (or, with kind 'post', posting to the board `target`). It tells
- *  people to use a reader that supports rssmention, with the forum's @host; the RFC-4 details (the
+ *  people to use a reader that supports rssmention, with the forum's @host; the Feed Submissions details (the
  *  address to reply to and the webmention endpoint) are behind "Technical details". */
 export function replyPanel(target: string, submissions: Submissions | undefined, kind: 'reply' | 'post', host: string): HTMLElement {
     const panel = newHtml('div', {class: 'fb-reply-panel'});
@@ -62,7 +62,7 @@ export function replyPanel(target: string, submissions: Submissions | undefined,
                 ' set to the board’s address, then send a webmention with your feed’s URL + ', newHtml('code', {}, '#guid'), ' as source and the board’s address as target.']);
         details.appendChild(copyRow(kind == 'reply' ? 'In reply to' : 'Board address', target));
         details.appendChild(copyRow('Webmention endpoint', endpoint));
-        addHtml(details, 'p', {class: 'fb-reply-help'}, newHtml('a', {href: RFC4_URL, target: '_blank', rel: 'noopener'}, 'How posting with a feed works'));
+        addHtml(details, 'p', {class: 'fb-reply-help'}, newHtml('a', {href: FEED_SUBMISSIONS_URL, target: '_blank', rel: 'noopener'}, 'How posting with a feed works'));
     }
     if (submissions?.tos && /^https?:\/\//i.test(submissions.tos))
         addHtml(panel, 'p', {class: 'fb-reply-help'}, ['Please read the ', newHtml('a', {href: submissions.tos, target: '_blank', rel: 'noopener'}, 'rules'), ' first.']);

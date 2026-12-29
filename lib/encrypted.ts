@@ -1,16 +1,16 @@
-// RFC-19 encrypted submissions: the author feed is a JWE (RFC 7516) in the flattened JSON serialization, encrypted with
+// encrypted submissions: the author feed is a JWE (RFC 7516) in the flattened JSON serialization, encrypted with
 // AES-256-GCM and a key that is used once (`alg: dir`), which comes with the webmention as `source_key`.
 import type { Config, SpaceConfig } from './config';
 import { commentUrl } from './urls';
 
-/** The one content encryption algorithm of RFC-19, by its JWE name. */
+/** The one content encryption algorithm of Encrypted Submissions, by its JWE name. */
 export const SUBMISSION_ENCRYPTION = 'A256GCM';
 const JWE_MEMBERS = ['protected', 'iv', 'ciphertext', 'tag'];
 
 /** Whether the space takes encrypted submissions, and its feeds announce it: the key needs HTTPS. */
 export const takesEncrypted = (config: Config, space: SpaceConfig) => commentUrl(config, space).startsWith('https:');
 
-/** A source that can't be decrypted, with the failure code of RFC-19. The message quotes nothing. */
+/** A source that can't be decrypted, with the failure code of Encrypted Submissions. The message quotes nothing. */
 export class EncryptionError extends Error {
     constructor(public code: 'source-key-missing' | 'encryption-unsupported' | 'decryption-failed', message: string) {
         super(message);
