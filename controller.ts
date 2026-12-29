@@ -95,6 +95,12 @@ export function createApp(options: { happyServer?: boolean } = {}): express.Expr
     // Webmention senders post form-encoded (the spec's format); JSON is accepted as well.
     app.use(express.urlencoded({ extended: false, limit: '16kb' }));
     app.use(express.json({ limit: '64kb' }));
+    // The parser's message quotes the body, which may hold a source_key (RFC-19): neither the log nor the answer repeats it.
+    app.use(((err, _req, res, _next) => {
+        const status = err.status >= 400 && err.status < 500 ? err.status : 400;
+        rootLog.warning('Invalid request body: {0}', status);
+        res.status(status).json({ type: 'InvalidRequest', message: status == 413 ? 'The request body is too large' : 'Invalid request body' });
+    }) as express.ErrorRequestHandler);
     // Feeds and status pages are public and read by web clients; no credentials are involved.
     // WWW-Authenticate: readers learn from it that the moderation queue takes identity tokens (RFC-10);
     // Authentication-Info: for which domain a feed answered a token (RFC-4 restricted posts).

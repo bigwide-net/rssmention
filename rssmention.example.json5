@@ -24,6 +24,7 @@
                 fallbackModels: ["deepseek/deepseek-v4.1-flash-1017"], // asked in turn when the model fails, e.g. under load (default)
                 autoApproveAbove: 0.9, // default 0.9
                 dailyTokens: 500, // thousands of tokens per day (UTC) for each group; then submissions wait (default 500)
+                encrypted: false, // ai: the model may see submissions that were sent encrypted (RFC-19) too; otherwise they wait for a moderator (default false)
                 review: true, // auto, ai: what is published without a moderator also appears in the queue (default false)
             },
             submissionRules: {
@@ -66,6 +67,7 @@
             moderation: {
                 criteria: "Posts must be about RSS, feeds, podcasts or open social networks.", // added to the general rules
             },
+            // baseUrl: "https://forum.example.com", // optional: the group's URLs on a host of its own, e.g. its forum's (it must reach this service)
             moderators: ["alice.example", "@bob.example"], // may read /groups/twowaves/queue.json and approve or reject
         },
         announcements: {

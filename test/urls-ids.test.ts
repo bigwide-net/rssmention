@@ -84,9 +84,9 @@ describe('urls', () => {
     });
 
     it('normalizes feed refs: xml equals json', () => {
-        expect(normalizeFeedRef(`${g}/posts.xml#${post}`)).toBe(normalizeFeedRef(`${g}/posts.json#${post}`));
-        expect(normalizeFeedRef(`${g}/posts.xml`)).toBe(`${g}/posts.json`);
-        expect(normalizeFeedRef(`${g}/posts.xml#a`)).not.toBe(normalizeFeedRef(`${g}/posts.xml#b`));
-        expect(normalizeFeedRef('not a url')).toBeUndefined();
+        expect(normalizeFeedRef(config, `${g}/posts.xml#${post}`)).toBe(normalizeFeedRef(config, `${g}/posts.json#${post}`));
+        expect(normalizeFeedRef(config, `${g}/posts.xml`)).toBe(`${g}/posts.json`);
+        expect(normalizeFeedRef(config, `${g}/posts.xml#a`)).not.toBe(normalizeFeedRef(config, `${g}/posts.xml#b`));
+        expect(normalizeFeedRef(config, 'not a url')).toBeUndefined();
     });
 });

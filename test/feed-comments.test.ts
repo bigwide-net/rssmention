@@ -296,6 +296,7 @@ describe('feedComments', () => {
             expect(json._submissions).toEqual({
                 about: 'https://rssmention.bigwide.net/',
                 url: `${C}/comment`,
+                encryption: ['A256GCM'],
                 policies: { mentions: { url: `${C}/mention`, republish: 'link' } },
                 republish: 'full',
             });

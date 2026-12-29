@@ -115,6 +115,15 @@ export function checkOptionalLine(v: unknown, name: string, max: number): string
     return cleanLine(v, max) || undefined;
 }
 
+/** The optional `source_key` of a webmention (RFC-19): 32 bytes in base64url without padding, given once. */
+export function checkSourceKey(v: unknown): string | undefined {
+    if (v === undefined || v === null)
+        return undefined;
+    if (typeof v != 'string' || !/^[A-Za-z0-9_-]{43}$/.test(v))
+        throw new InvalidRequestError('source_key must be 32 bytes in base64url without padding (43 characters)');
+    return v;
+}
+
 /**
  * A URL parameter: at most MAX_URL_PARAM_LENGTH characters without control or invisible characters.
  * Valid URLs are normalized to their href, which is pure ASCII; strings that don't parse are returned

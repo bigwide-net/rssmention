@@ -3,6 +3,7 @@
 // Mentions are marked with _mention / rm:mention, which says how they are republished (always "link").
 // Posts and comments carry the counts of their RFC-16 reactions (_reactions / rm:reaction).
 import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } from './config';
+import { SUBMISSION_ENCRYPTION, takesEncrypted } from './encrypted';
 import { SOURCE_ABOUT, StoredItem } from './storage';
 import { stripXmlInvalid } from './sanitize';
 import { commentUrl, FeedFormat, iconUrl, mentionUrl, tosUrl, withoutFragment } from './urls';
@@ -79,6 +80,8 @@ export function submissionsJson(config: Config, space: SpaceConfig, posts = true
     return {
         about: RSSMENTION_NS,
         url: commentUrl(config, space),
+        // RFC-19: submissions may be encrypted
+        ...(takesEncrypted(config, space) ? { encryption: [SUBMISSION_ENCRYPTION] } : {}),
         ...(tosUrl(config, space) ? { tos: tosUrl(config, space) } : {}),
         policies: {
             ...(space.acceptPosts && posts ? { posts: policies(space.posts) } : {}),
@@ -204,6 +207,7 @@ export function rssSubmissions(config: Config, space: SpaceConfig, posts = true)
     const policy = (type: string, rules: Record<string, string | number | boolean>) => el('rm:policies', undefined, { type, ...rules });
     return ['<rm:submissions>',
         '  ' + el('rm:url', commentUrl(config, space)),
+        takesEncrypted(config, space) ? '  ' + el('rm:encryption', SUBMISSION_ENCRYPTION) : '',
         tosUrl(config, space) ? '  ' + el('rm:tos', tosUrl(config, space)!) : '',
         space.acceptPosts && posts ? '  ' + policy('posts', policies(space.posts)) : '',
         space.acceptComments ? '  ' + policy('comments', policies(space.comments)) : '',

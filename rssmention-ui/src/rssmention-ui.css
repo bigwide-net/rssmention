@@ -406,6 +406,7 @@ a.fb-time:hover { text-decoration: underline; }
 .fb-footer p { margin: 0; }
 .fb-footer-text { margin-bottom: 12px; color: var(--fb-text-2); font-family: var(--fb-ui-font); font-size: 14px; }
 .fb-footer-text p { margin: 0 0 6px; }
+.fb-about { margin-bottom: 12px; }
 
 /* The follow dialog in rssmention-ui's fonts. Its CSS expects headings and paragraphs without margins. */
 .fd { border-color: var(--fb-line); border-radius: var(--fb-radius); }

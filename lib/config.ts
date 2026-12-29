@@ -60,6 +60,8 @@ export interface ModerationConfig {
     autoApproveAbove: number;
     // ai: the space's own criteria, added to the general rules
     criteria: string;
+    // ai: the model rates encrypted submissions (RFC-19) too; otherwise they wait in the queue
+    encrypted: boolean;
     // ai: thousands of tokens per day (UTC) that the model may use for the space; then submissions wait
     dailyTokens: number;
 }
@@ -79,8 +81,8 @@ export interface SpaceConfig {
     id: string;
     // 'groups/<id>' or 'comments/<id>': the URL path below baseUrl and the data directory below varDir.
     path: string;
-    // feeds only (config `baseUrl` of feedComments and proxy entries): the public URL that the space's URLs are
-    // built from, without trailing slash, e.g. on a host of its own. Without, the global baseUrl.
+    // The public URL that the space's URLs are built from (config `baseUrl` of the entry), without trailing slash,
+    // e.g. on a host of its own. Without, the global baseUrl. Groups also accept their URLs below the global one.
     baseUrl?: string;
     name: string;
     topic: string;
@@ -396,12 +398,14 @@ function parseModeration(where: string, raw: any): ModerationConfig {
     for (const key of Object.keys(raw))
         if (key == 'autoApproveBelow')
             throw new ConfigError(`${where}.autoApproveBelow is now autoApproveAbove, the probability that a submission is acceptable: 1 - the old value`);
-        else if (!['mode', 'review', 'model', 'fallbackModels', 'autoApproveAbove', 'criteria', 'dailyTokens'].includes(key))
+        else if (!['mode', 'review', 'model', 'fallbackModels', 'autoApproveAbove', 'criteria', 'encrypted', 'dailyTokens'].includes(key))
             throw new ConfigError(`${where}: unknown key ${key}`);
     const mode = raw.mode ?? 'auto';
     if (!MODERATION_MODES.includes(mode)) throw new ConfigError(`${where}.mode must be auto, manual or ai`);
     const review = raw.review ?? false;
     if (typeof review != 'boolean') throw new ConfigError(`${where}.review must be a boolean`);
+    const encrypted = raw.encrypted ?? false;
+    if (typeof encrypted != 'boolean') throw new ConfigError(`${where}.encrypted must be a boolean`);
     const above = raw.autoApproveAbove ?? DEFAULT_AUTO_APPROVE_ABOVE;
     if (typeof above != 'number' || !(above >= 0 && above <= 1)) throw new ConfigError(`${where}.autoApproveAbove must be a probability from 0 to 1`);
     const daily = raw.dailyTokens ?? DEFAULT_DAILY_TOKENS;
@@ -420,6 +424,7 @@ function parseModeration(where: string, raw: any): ModerationConfig {
         fallbackModels: fallbackModels.map((m: string) => m.trim()),
         autoApproveAbove: above,
         criteria,
+        encrypted,
         dailyTokens: daily,
     };
 }
@@ -463,10 +468,18 @@ function commonFields(where: string, raw: any, keys: string[], baseDir: string) 
     };
 }
 
+// The `baseUrl` of a group, feedComments or proxy entry, without trailing slash.
+function parseOwnBaseUrl(where: string, raw: any): { baseUrl?: string } {
+    if (raw === undefined) return {};
+    const url = parseHttpUrl(where, raw);
+    if (/[?#]/.test(url)) throw new ConfigError(`${where} must not have a query or fragment`);
+    return { baseUrl: url.replace(/\/+$/, '') };
+}
+
 function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
     const where = `groups.${id}`;
     checkId(where, id, 'group');
-    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'icon'], baseDir);
+    const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'icon', 'baseUrl'], baseDir);
     const icon = parseImage(`${where}.icon`, raw.icon, baseDir);
     for (const key of Object.keys(rules))
         if (!['general', 'posts', 'comments', 'reactions'].includes(key))
@@ -493,6 +506,7 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
         type: 'group',
         id,
         path: `groups/${id}`,
+        ...parseOwnBaseUrl(`${where}.baseUrl`, raw.baseUrl),
         ...common,
         topic: requireString(`${where}.topic`, raw.topic)!,
         acceptPosts: !postsDisabled,
@@ -509,8 +523,6 @@ function parseGroup(id: string, raw: any, baseDir: string): SpaceConfig {
 function parseFeedSpace(where: string, id: string, raw: any, baseDir: string, extraKeys: string[]): SpaceConfig {
     checkId(where, id, where.split('.')[0]);
     const { rules, ...common } = commonFields(where, raw, [...COMMON_KEYS, 'websubToken', 'baseUrl', ...extraKeys], baseDir);
-    const ownBaseUrl = raw.baseUrl === undefined ? undefined : parseHttpUrl(`${where}.baseUrl`, raw.baseUrl);
-    if (ownBaseUrl && /[?#]/.test(ownBaseUrl)) throw new ConfigError(`${where}.baseUrl must not have a query or fragment`);
     const websubToken = requireString(`${where}.websubToken`, raw.websubToken, true);
     if (websubToken !== undefined && websubToken.length < 12) throw new ConfigError(`${where}.websubToken must have at least 12 characters`);
     for (const key of Object.keys(rules))
@@ -534,7 +546,7 @@ function parseFeedSpace(where: string, id: string, raw: any, baseDir: string, ex
         type: 'feed',
         id,
         path: `comments/${id}`,
-        ...(ownBaseUrl ? { baseUrl: ownBaseUrl.replace(/\/+$/, '') } : {}),
+        ...parseOwnBaseUrl(`${where}.baseUrl`, raw.baseUrl),
         ...common,
         topic: requireString(`${where}.topic`, raw.topic, true) ?? common.name,
         acceptPosts: false,
@@ -869,7 +881,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env, 
     const forums = parseForums(raw.forum !== undefined ? fail('forum is now forums, an array of forums with a host each') : raw.forums, groups, baseDir);
     const dashboard = parseDashboard(raw.dashboard);
     // The dashboard answers every path of its host: no feed and no forum may be there.
-    const taken = [baseUrl, ...Object.values(feedComments).flatMap(s => s.baseUrl ?? [])].map(u => new URL(u).hostname);
+    const taken = [baseUrl, ...[...Object.values(groups), ...Object.values(feedComments)].flatMap(s => s.baseUrl ?? [])].map(u => new URL(u).hostname);
     if (dashboard && [...taken, ...forums.map(f => f.host)].includes(dashboard.host))
         throw new ConfigError(`dashboard.url: the host ${dashboard.host} serves feeds or a forum; the dashboard needs a host of its own`);
     return {

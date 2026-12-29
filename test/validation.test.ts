@@ -34,7 +34,7 @@ describe('input validation', () => {
     it('refuses identity tokens that are too long, not base64url, or with a kid that is no short id', async () => {
         const token = (kid: unknown) => `${b64({ typ: 'at+jwt', alg: 'RS256', kid })}.${b64({ aud: 'https://rm.example' })}.c2ln`;
         for (const t of ['a'.repeat(9000), 'a.b\n.c', token('k\n<script>'), token('k'.repeat(129))])
-            await expect(verifyIdentityToken(t, 'https://rm.example', true)).rejects.toThrow(/not a JWT|kid of at most 128/);
+            await expect(verifyIdentityToken(t, ['https://rm.example'], true)).rejects.toThrow(/not a JWT|kid of at most 128/);
     });
 
     describe('over HTTP', () => {

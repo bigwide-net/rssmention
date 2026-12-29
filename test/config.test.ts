@@ -35,7 +35,7 @@ describe('parseConfig()', () => {
         expect(g.posts).toMatchObject({ title: 'required', maxLength: 8000, allowHeadlines: true, allowLists: true, allowQuote: false, requireSocialSpec: true });
         expect(g.posts).not.toHaveProperty('commentLimit');
         expect(g.comments).toMatchObject({ title: 'none', maxLength: 4000, allowHeadlines: false, allowLists: false, commentLimit: 500, maxDepth: 5 });
-        expect(g.moderation).toEqual({ mode: 'ai', model: 'openai/gpt-6-luna', fallbackModels: ['deepseek/deepseek-v4.1-flash-1017'], autoApproveAbove: 0.8, criteria: 'No politics.', dailyTokens: 500, review: false });
+        expect(g.moderation).toEqual({ mode: 'ai', model: 'openai/gpt-6-luna', fallbackModels: ['deepseek/deepseek-v4.1-flash-1017'], autoApproveAbove: 0.8, criteria: 'No politics.', dailyTokens: 500, review: false, encrypted: false });
         expect(g.moderators).toEqual(['mod.example', 'other.example']);
     });
 
@@ -47,7 +47,7 @@ describe('parseConfig()', () => {
         expect(config.sendMentions).toBe(true);
         expect(config.groups.g.posts).toMatchObject({ allowEdit: false, allowDelete: false, title: 'allowed' });
         expect(config.groups.g.comments).toMatchObject({ commentLimit: 1000, maxDepth: 5 });
-        expect(config.groups.g.moderation).toEqual({ mode: 'auto', model: 'openai/gpt-5.4-nano', fallbackModels: ['deepseek/deepseek-v4.1-flash-1017'], autoApproveAbove: 0.9, criteria: '', dailyTokens: 500, review: false });
+        expect(config.groups.g.moderation).toEqual({ mode: 'auto', model: 'openai/gpt-5.4-nano', fallbackModels: ['deepseek/deepseek-v4.1-flash-1017'], autoApproveAbove: 0.9, criteria: '', dailyTokens: 500, review: false, encrypted: false });
         expect(config.groups.g.moderators).toEqual([]);
         expect(config.moderators).toEqual([]);
     });
@@ -74,6 +74,16 @@ describe('parseConfig()', () => {
         expect(() => parseConfig(minimal({ moderation: { threshold: 0.5 } }), {})).toThrow('unknown key threshold');
         expect(parseConfig(minimal({ moderation: { mode: 'ai', review: true } }), {}).groups.g.moderation.review).toBe(true);
         expect(() => parseConfig(minimal({ moderation: { review: 'yes' } }), {})).toThrow('moderation.review must be a boolean');
+        expect(parseConfig(minimal({ moderation: { mode: 'ai', encrypted: true } }), {}).groups.g.moderation.encrypted).toBe(true);
+        expect(() => parseConfig(minimal({ moderation: { encrypted: 'yes' } }), {})).toThrow('moderation.encrypted must be a boolean');
+    });
+
+    it('takes a baseUrl of its own for a group', () => {
+        expect(parseConfig(minimal(), {}).groups.g).not.toHaveProperty('baseUrl');
+        expect(parseConfig(minimal({ baseUrl: 'https://forum.example/' }), {}).groups.g.baseUrl).toBe('https://forum.example');
+        expect(() => parseConfig(minimal({ baseUrl: 'forum.example' }), {})).toThrow('groups.g.baseUrl must be an absolute http(s) URL');
+        expect(() => parseConfig(minimal({ baseUrl: 'https://forum.example/?x' }), {})).toThrow('must not have a query or fragment');
+        expect(() => parseConfig(minimal({ baseUrl: 'https://dash.example' }, { dashboard: { url: 'https://dash.example' } }), {})).toThrow('needs a host of its own');
     });
 
     it('rejects unknown keys in groups and their submissionRules', () => {

@@ -8,7 +8,7 @@ import { FeedView, ItemView, renderJson, renderRss, renderSubmissionsXml, submis
 import { checkArchiveFile, checkCommentGuid, checkCommentOfPost, checkEnum, checkExternalGuid, checkFeedFile, checkPostGuid } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { FEED_FILE_SIZE, findComment, findPublishedPost, listArchives, PostMeta, readArchiveFile, readComments, readLog, readMentions, readPostMeta, shareCount, StoredItem } from '../lib/storage';
-import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, mentionUrl, parentRef, postsFeedUrl, proxyFeedUrl } from '../lib/urls';
+import { archiveFeedUrl, archiveNumber, archiveTemplate, commentsFeedUrl, commentUrl, FeedFormat, mentionUrl, parentRef, postsFeedUrl, proxyFeedUrl, spaceOrigins } from '../lib/urls';
 import { hasSubmissions, proxiedFeed, proxyHub } from '../lib/proxy';
 import { orderedCounts } from '../lib/reactions';
 import { hubLinks, hubUrl } from '../lib/websub';
@@ -87,7 +87,7 @@ export function postsFeedHandler(format: FeedFormat) {
         if (group.posts.restricted) {
             const token = bearerToken(event.headers);
             if (token) {
-                const { host } = await verifyIdentityToken(token, new URL(getConfig().baseUrl).origin, true);
+                const { host } = await verifyIdentityToken(token, spaceOrigins(getConfig(), group), true);
                 view.postsHidden = !isModerator(group, host);
                 // A personal view: no shared caches. Authentication-Info names the domain it is for, so that the reader
                 // knows that its token counted (an answer without it, e.g. from a cache, is everybody's).

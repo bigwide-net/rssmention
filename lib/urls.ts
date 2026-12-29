@@ -1,11 +1,11 @@
-import { Config, SpaceConfig } from './config';
+import { allSpaces, Config, SpaceConfig } from './config';
 import { InvalidRequestError } from './exceptions';
 import { externalPostGuid, isPostGuid, isValidGuid, parentGuidOf, postGuidOf } from './ids';
 import { isValidExternalGuid } from './sanitize';
 
 export type FeedFormat = 'json' | 'xml';
 
-// The public URL that the space's URLs are built from: its own (feeds only, e.g. on a host of their own), else baseUrl.
+// The public URL that the space's URLs are built from: its own (e.g. on a host of its own), else baseUrl.
 export const spaceRootUrl = (config: Config, space: SpaceConfig) => space.baseUrl ?? config.baseUrl;
 
 // The base URL of a group (/groups/<id>) or of the comments of a feed (/comments/<id>).
@@ -13,9 +13,22 @@ export function spaceBaseUrl(config: Config, space: SpaceConfig): string {
     return `${spaceRootUrl(config, space)}/${space.path}`;
 }
 
-/** The origins of this server: baseUrl's, and those of the feeds with a baseUrl of their own. */
+/** The origins of this server: baseUrl's, and those of the groups and feeds with a baseUrl of their own. */
 export const ownOrigins = (config: Config): string[] =>
-    [...new Set([config.baseUrl, ...Object.values(config.feedComments).flatMap(s => s.baseUrl ?? [])].map(u => new URL(u).origin))];
+    [...new Set([config.baseUrl, ...allSpaces(config).flatMap(s => s.baseUrl ?? [])].map(u => new URL(u).origin))];
+
+/** The origins that identity tokens for the space may name (RFC-10 `aud`): its own first; for a group with a baseUrl
+ *  of its own also baseUrl's, for readers that follow it at its address there. */
+export const spaceOrigins = (config: Config, space: SpaceConfig): string[] =>
+    [...new Set([spaceRootUrl(config, space), ...(space.type == 'group' ? [config.baseUrl] : [])].map(u => new URL(u).origin))];
+
+// A URL of a group below the global baseUrl, where the group is available too (and was, before it got a baseUrl of its
+// own), as the group's own URL. Other URLs stay.
+function canonicalUrl(config: Config, space: SpaceConfig, url: URL): URL {
+    const global = new URL(`${config.baseUrl}/${space.path}/`).href;
+    return space.type == 'group' && space.baseUrl && url.href.startsWith(global)
+        ? new URL(`${spaceBaseUrl(config, space)}/${url.href.substring(global.length)}`) : url;
+}
 
 /**
  * The icon of a group's feeds: the group's own (config `icon`), else the avatar of the forum it is a board of.
@@ -234,6 +247,7 @@ export function parseTarget(config: Config, space: SpaceConfig, target: string):
     }
     if (space.type == 'feed')
         return parseFeedTarget(config, space, url);
+    url = canonicalUrl(config, space, url);
     const prefix = new URL(spaceBaseUrl(config, space) + '/');
     if (url.origin != prefix.origin || !url.pathname.startsWith(prefix.pathname) || url.search)
         throw new InvalidRequestError(`target must be a feed of group ${space.id} on this server`);
@@ -263,11 +277,13 @@ export function parseTarget(config: Config, space: SpaceConfig, target: string):
 
 /**
  * Normalizes a feed reference for comparison: .xml and .json variants are equal, the fragment is
- * decoded. With a space, all URLs of its `feeds` count as the same feed.
+ * decoded. With a space, all URLs of its `feeds` count as the same feed, and a group's URLs below the global
+ * baseUrl as those below its own.
  */
-export function normalizeFeedRef(ref: string, space?: SpaceConfig): string | undefined {
+export function normalizeFeedRef(config: Config, ref: string, space?: SpaceConfig): string | undefined {
     try {
-        const url = new URL(ref.trim());
+        let url = new URL(ref.trim());
+        if (space) url = canonicalUrl(config, space, url);
         const fragment = decodeFragment(url.hash);
         url.hash = '';
         if (space?.feeds?.includes(url.href))

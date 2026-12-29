@@ -64,7 +64,8 @@ The config has two kinds of targets:
   (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`, square). It is served at
   `/groups/<group>/icon.<ext>` and is the icon of the group's feeds (JSON Feed `icon` and `favicon`, RSS
   `<image>`), its posts feed, comment feeds and moderation queue. Without it, they have the avatar of the
-  group's [forum](#forums), if it has one.
+  group's [forum](#forums), if it has one. `baseUrl` (optional) puts the group's URLs on a host of its own,
+  see [below](#a-groups-own-host).
 - **Comments for a feed** (`feedComments`): the posts live in a feed published elsewhere, for example a
   existing blog.
   rssmention hosts the replies to its posts. `feeds` lists the feed's URLs, e.g. its RSS and its JSON
@@ -75,6 +76,15 @@ The config has two kinds of targets:
   `<atom:link rel="prev-archive">` in RSS. A reply may also target a post by its address in an archive of
   the feed, `<archive URL>#<post guid>`: the archive must be on the feed's host and name the feed as its
   feed file (RFC-13: `_archive.updates_url`, RFC 5005: `<atom:link rel="current">`).
+
+<a id="a-groups-own-host"></a>**A group's own host.** With `baseUrl: "https://forum.example.com"`, all URLs of a group are built from it instead
+of the global `baseUrl`: its feeds, archives, comment feeds, endpoints and moderation queue, e.g.
+`https://forum.example.com/groups/<group>/posts.json`. Use the host of the group's [forum](#forums), so that its
+feeds have the forum's address. The host must reach this service, and counts as one of its own (no sources of posts
+and comments there, no hub callbacks). The [WebSub hub](#websub) stays at the global `baseUrl`. The group also stays
+available below the global `baseUrl`, so a group can get a `baseUrl` later: feeds there name the new URLs, replies
+to the old ones are accepted, and identity tokens may be for either origin. Only WebSub subscriptions to the old
+feed URLs end; readers subscribe again when they see the feed's new `self` link.
 
 In both sections, the entry `default` is not a group or feed, but a template for all others: each entry is
 merged on top of it, objects key by key (`submissionRules.general`, `moderation`, …), while arrays
@@ -298,7 +308,8 @@ are read at startup. On each forum's host, rssmention serves:
 - `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
 - `/banner.<ext>`: the banner, likewise.
 
-The feeds stay at `baseUrl`; only these files are on the forum's host.
+The feeds stay at `baseUrl`; only these files are on the forum's host, unless its groups have the forum's host as their
+own [`baseUrl`](#a-groups-own-host).
 
 **The web interface.** [rssmention-ui](rssmention-ui/README.md), in `rssmention-ui/`, is a single-page website
 that shows a forum from its `host-meta.json`: the boards, their posts and archives, and each post's comment
@@ -362,6 +373,8 @@ comments and mentions alike:
   provider) are asked again twice at once; with `fallbackModels` (default `["deepseek/deepseek-v4.1-flash-1017"]`),
   the next of them is asked instead, after any failure. What still waits without a rating is processed again every 10
   minutes, up to 6 times, so that the model can publish it later. The model never rejects anything on its own.
+  [Encrypted submissions](#encrypted-submissions) aren't sent to the model, but wait for a moderator, unless the
+  space has `encrypted: true`.
 
 In every mode, what a moderator of the space submits (the author feed is on a moderator's domain, as for
 restricted posts) is published at once, without a rating and without review.
@@ -397,7 +410,7 @@ submission, a small line with where it comes from and the rating, and RFC-9 acti
 **Reject**, which asks for an optional reason in a dialog (**Accept** and **Reject** for entries for review). The buttons need an action token (`identity: true`); read tokens get `403`
 (`insufficient_scope`), and each action token is good for one request. Readers without RFC-9 see a short
 note instead (`class="without-extension-actions"`). The tokens are checked as RFC-10 says: `aud` must be
-the origin of `baseUrl`, and the signing key is found through the domain's `host-meta.json`: its link
+the origin of `baseUrl` (of the entry's own, if it has one; groups accept both), and the signing key is found through the domain's `host-meta.json`: its link
 with the relation `https://bigwide.net/ns/identity-keys` leads to the JWK Set and names the issuer. The
 domain needs no PUPS server for that. The admin token works as well, with the
 admin endpoints below.
@@ -568,7 +581,7 @@ Groups, below `/groups/<group>`:
 | `GET /posts.(json\|xml)` | the group feed: the latest 50 posts |
 | `GET /icon.<ext>` | the group's icon, if configured (`icon`) |
 | `GET /archive/posts.<number>.(json\|xml)` | the archives of the posts, see [Archives](#archives) |
-| `POST /comment` | webmention endpoint for posts and comments (`source`, `target`; form-encoded or JSON) |
+| `POST /comment` | webmention endpoint for posts and comments (`source`, `target`, and `source_key` if [encrypted](#encrypted-submissions); form-encoded or JSON) |
 | `GET /comments/<post>/comments.(json\|xml)` | direct replies to a post |
 | `GET /comments/<post>/<comment>/comments.(json\|xml)` | direct replies to a comment |
 
@@ -578,7 +591,7 @@ Feed comments, below `/comments/<feed>`:
 |---|---|
 | `GET /post/<post guid>.(json\|xml)[?show=comments\|mentions]` | comments and mentions of a post of the feed, by its own guid, oldest first. `show` filters; the default is both |
 | `GET /comment/<comment>.(json\|xml)` | direct replies to a comment |
-| `POST /comment` | webmention endpoint for comments (`source`, `target`; form-encoded or JSON) |
+| `POST /comment` | webmention endpoint for comments (`source`, `target`, and `source_key` if [encrypted](#encrypted-submissions); form-encoded or JSON) |
 | `POST /mention` | webmention endpoint for mentions, if the feed accepts them |
 | `POST /websub` | the feed's [WebSub hub](#websub), if the entry has a `websubToken`, or is a proxy with the hub |
 | `POST /websub/publish` | the publisher says that the feed changed (`Authorization: Bearer <websubToken>`, optional `hub.url`) |
@@ -658,6 +671,29 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
 Synchronous checks (URL syntax, target exists, comments allowed, limits, depth) answer with 400. If the
 checks pass, the response is `201` with `Location: <status page>`. Processing then runs asynchronously,
 one submission at a time (queue limit 100, after that 503).
+
+### Encrypted submissions
+
+Authors can send posts, comments and reactions that only rssmention can read
+([RFC-19](https://github.com/bigwide-net/RFCs/blob/main/RFC-19-Encrypted-Submissions.md)): the source is a feed with
+one item, encrypted with AES-256-GCM, and the webmention has the key in a third parameter, `source_key`. Feeds
+announce it with `encryption` in their `submissions`, if the endpoint is `https`. A feed hosted elsewhere needs the new
+`submissions` element (`/comments/<feed>/submissions.(json|xml)`) for that; [proxies](#proxies) have it at once.
+
+- **This protects the way to rssmention only.** After decrypting, a submission is checked, moderated and published like
+  any other, and the feeds here are public. Before that, only the moderators see it.
+- **The key** is kept in memory until the submission is processed; it is never stored, logged or shown.
+- **The status page is public**, so its texts quote nothing from an encrypted submission. The moderation queue doesn't
+  link to the source, and its address isn't published.
+- **AI moderation** sends the texts to another company. Encrypted ones wait for a moderator instead, unless the
+  space's `moderation` has `encrypted: true`. What the model couldn't rate then is rated again from the queue, since the
+  source can't be read again without the key.
+- **A webmention without the key, or with a wrong one, changes nothing**: it fails with `source-key-missing` or
+  `decryption-failed`, and what is published or waits stays. `encryption-unsupported` means that the file uses
+  something that RFC-19 doesn't define.
+- **Edits** need a new key each time. To delete, the author sends an encrypted feed without items, or lets the source
+  answer `410`.
+- Mentions can't be encrypted.
 
 ### Example: sending a post
 
@@ -850,6 +886,7 @@ The group feed `/groups/twowaves/posts.json`, with the rules from `rssmention.ex
   "_submissions": {
     "about": "https://rssmention.bigwide.net/",
     "url": "https://rm.example.org/groups/twowaves/comment",
+    "encryption": ["A256GCM"],
     "tos": "https://twowavesandadot.blog/discussion/tos.html",
     "policies": {
       "posts": {
@@ -930,6 +967,7 @@ only if its author asked for `notifyReplies: false`:
 | Field | Where | Meaning |
 |---|---|---|
 | `_submissions.url` | feed | webmention endpoint for posts and comments (`…/comment`) |
+| `_submissions.encryption` | feed | `["A256GCM"]`: submissions may be [encrypted](#encrypted-submissions). Missing if the endpoint isn't `https`. RSS: `<rm:encryption>A256GCM</rm:encryption>` |
 | `_submissions.tos` | feed | terms of service, if configured: `tos` in the config is an http(s) URL, or a file relative to the config (`.md`, `.txt` or `.html`) that is served at `/groups/<id>/tos.<ext>` (or `/comments/<id>/tos.<ext>`) |
 | `_submissions.policies.posts` / `.comments` | feed | the effective rules (see [Content rules](#content-rules) and `rssmention.example.json5`). `comments` also has `commentLimit`, the maximum number of comments per post, and `maxDepth` |
 | `_submissions.policies.mentions` | feed | feeds only: present if mentions are accepted. `url` is the mention endpoint (`…/mention`), `republish` is always `"link"`. Not part of RFC-4 yet |
@@ -972,6 +1010,7 @@ The same post in `/groups/twowaves/posts.xml`:
 <source:account service="socialspec">@twowavesandadot.blog</source:account>
 <rm:submissions>
   <rm:url>https://rm.example.org/groups/twowaves/comment</rm:url>
+  <rm:encryption>A256GCM</rm:encryption>
   <rm:tos>https://twowavesandadot.blog/discussion/tos.html</rm:tos>
   <rm:policies type="posts" minLength="10" maxLength="8000" urlAutoLinking="true" allowStyle="true" allowLinks="true"
     allowCode="true" allowQuote="false" allowImages="false" allowTables="false" allowLists="true"

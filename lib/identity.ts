@@ -202,11 +202,11 @@ function subjectHost(sub: unknown): string | undefined {
 }
 
 /**
- * Checks an identity token for `audience` (the server's origin), as RFC-10 "Checking a token" describes.
+ * Checks an identity token for one of the `audiences` (the server's origins), as RFC-10 "Checking a token" describes.
  * `read` says whether the request is a GET or HEAD of a feed, the only use for read tokens. Throws
  * IdentityError.
  */
-export async function verifyIdentityToken(token: string, audience: string, read: boolean): Promise<Identity> {
+export async function verifyIdentityToken(token: string, audiences: string[], read: boolean): Promise<Identity> {
     // Tokens are a few hundred bytes to a few KB: longer ones, or other characters than base64url, aren't ours to read.
     if (token.length > MAX_TOKEN_LENGTH || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw invalid('The token is not a JWT');
     const parts = token.split('.');
@@ -216,7 +216,7 @@ export async function verifyIdentityToken(token: string, audience: string, read:
     // The kid is quoted in error messages and looked up: a short id.
     if (!['at+jwt', 'application/at+jwt'].includes(header.typ) || header.alg != 'RS256' || typeof header.kid != 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(header.kid))
         throw invalid('The token must be an RS256 JWT of type at+jwt with a kid of at most 128 letters, digits and _ . : -');
-    if (typeof claims.aud != 'string' || claims.aud != audience) throw invalid(`The token is not for ${audience}`);
+    if (typeof claims.aud != 'string' || !audiences.includes(claims.aud)) throw invalid(`The token is not for ${audiences[0]}`);
     const now = Math.floor(time.now().getTime() / 1000);
     const { exp, iat, scope } = claims;
     if (!Number.isInteger(exp) || !Number.isInteger(iat)) throw invalid('The token lacks exp or iat');

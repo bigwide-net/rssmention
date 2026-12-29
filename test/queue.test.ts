@@ -11,6 +11,7 @@ import { rerateUnrated, RERATE_MAX_TIMES } from '../handler/mention';
 import { processorDeps } from '../lib/processor';
 import { whenIdle } from '../lib/queue';
 import { clearStatuses } from '../lib/status';
+import { putInQueue, readQueue } from '../lib/storage';
 import { ADMIN_TOKEN, FeedItemSpec, jsonFeed, rssFeed, testConfig } from './helpers';
 
 const G = 'https://rm.example/groups/twowaves';
@@ -232,6 +233,17 @@ describe('moderation queue', () => {
     });
 
     describe('the queue feed', () => {
+        it('links to the source of a submission, but not to an encrypted one (RFC-19)', async () => {
+            const { guid } = await submitPost();
+            expect((await queue()).body.items[0].content_html).toContain(`<a href="${ALICE}">Post from @alice.example</a>`);
+            const [item] = await readQueue('groups/twowaves');
+            await putInQueue('groups/twowaves', { ...item, _rssmention: { ...item._rssmention, encrypted: true } });
+            const [shown] = (await queue()).body.items;
+            expect(shown.id).toBe(guid);
+            expect(shown.content_html).toContain('Post from @alice.example');
+            expect(JSON.stringify(shown)).not.toContain(ALICE);
+        });
+
         it('has the avatar of the group\'s forum as its icon, the combined queue that of the only forum', async () => {
             const dir = mkdtempSync(path.join(os.tmpdir(), 'rssmention-avatar-'));
             try {
@@ -516,6 +528,17 @@ describe('moderation queue', () => {
 
             const invalid = await feed(token({ host: 'mod.example', scope: 'read', aud: 'https://elsewhere.example' }));
             expect(invalid.status).toBe(401);
+        });
+
+        it('takes tokens for the group\'s own origin and the global one, if the group has a baseUrl', async () => {
+            setup({ mode: 'auto' }, {}, { baseUrl: 'https://forum.example', submissionRules: { posts: { restricted: true } } });
+            for (const aud of ['https://forum.example', 'https://rm.example']) {
+                const t = () => token({ host: 'mod.example', scope: 'read', aud });
+                expect((await feed(t())).headers['authentication-info']).toBe('identity="mod.example"');
+                expect((await queue(t())).status).toBe(200);
+            }
+            expect((await feed(token({ host: 'mod.example', scope: 'read', aud: 'https://elsewhere.example' }))).status).toBe(401);
+            expect((await queue(token({ aud: 'https://forum.example' }))).body.feed_url).toBe('https://forum.example/groups/twowaves/queue.json');
         });
 
         it('ignores tokens in groups that everybody may post to', async () => {

@@ -662,6 +662,40 @@ describe('rssmention API', () => {
         });
     });
 
+    describe('groups with a baseUrl of their own', () => {
+        const OWN = 'https://forum.example/groups/twowaves';
+        beforeEach(() => setup({ baseUrl: 'https://forum.example', submissionRules: { comments: { allowEdit: true } } }));
+
+        it('have all their URLs there', async () => {
+            sources[ALICE] = { status: 200, body: rssFeed([alicePost({ inReplyTo: `${OWN}/posts.xml` })]) };
+            const res = await comment(ALICE, `${OWN}/posts.xml`);
+            expect(res.headers.location).toBe(`${OWN}/status/${res.body.guid}`);
+            await whenIdle();
+            for (const host of ['forum.example', 'rm.example']) {
+                const feed = (await request(app).get('/groups/twowaves/posts.json').set('Host', host)).body;
+                expect(feed).toMatchObject({ feed_url: `${OWN}/posts.json`, _submissions: { url: `${OWN}/comment` } });
+                expect(feed.items[0]._source.comments.feedUrl).toBe(`${OWN}/comments/${res.body.guid}/comments.json`);
+            }
+            sources[BOB] = { status: 200, body: jsonFeed([]) };
+            expect((await comment('https://forum.example/x.json', `${OWN}/posts.xml`)).body.message).toBe('source must not be on this server');
+        });
+
+        it('accept their URLs below the global baseUrl too, also for edits', async () => {
+            sources[ALICE] = { status: 200, body: rssFeed([alicePost()]) };
+            const { guid, status } = await submit(ALICE, `${G}/posts.xml`);
+            expect(status.status).toBe('success');
+            // The target and inReplyTo may name different ones.
+            const old = `${G}/posts.json#${guid}`, own = `${OWN}/posts.json#${guid}`;
+            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', own)]) };
+            expect((await submit(`${BOB}#c1`, old)).status.status).toBe('success');
+            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', own, { markdown: 'Edited comment' })]) };
+            expect((await submit(`${BOB}#c1`, own)).status.status).toBe('success');
+            const comments = await readComments('groups/twowaves', guid);
+            expect(comments.map(c => c.content_html)).toEqual(['<p>Edited comment</p>']);
+            expect((await comment(`${BOB}#c1`, `https://other.example/groups/twowaves/posts.json#${guid}`)).status).toBe(400);
+        });
+    });
+
     describe('groups with restricted posts', () => {
         beforeEach(() => setup({ submissionRules: { posts: { restricted: true } }, moderators: ['alice.example'] }));
 

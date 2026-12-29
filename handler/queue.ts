@@ -19,7 +19,7 @@ import { approveSubmission, dismissReview, rejectSubmission } from '../lib/proce
 import { checkGuid, checkOptionalLine } from '../lib/params';
 import { IncomingHttpRequest, RawResponse } from '../lib/server-common';
 import { readQueue, SOURCE_ABOUT, StoredItem } from '../lib/storage';
-import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl, spaceRootUrl } from '../lib/urls';
+import { combinedQueueUrl, iconUrl, postsFeedUrl, queueActionTemplate, queueUrl, spaceOrigins } from '../lib/urls';
 import { getSpace } from './mention';
 
 export const ACTIONS_ABOUT = 'https://github.com/bigwide-net/RFCs/blob/main/RFC-9-Feed-Actions.md';
@@ -35,9 +35,9 @@ async function identify(event: IncomingHttpRequest, realm: string, what: string,
     if (!token)
         throw new IdentityError(401, `Only ${what} can ${read ? 'read this feed' : 'moderate'}. `
             + 'Use a feed reader that supports identity tokens (RFC-10), and subscribe as yourself.', undefined, realm);
-    // RFC-10: the token is for the origin of the feed, i.e. the space's own host if it has one
+    // RFC-10: the token is for the origin of the feed, i.e. the space's own host if it has one (a group's also baseUrl's)
     const config = getConfig();
-    return (await verifyIdentityToken(token, new URL(space ? spaceRootUrl(config, space) : config.baseUrl).origin, read)).host;
+    return (await verifyIdentityToken(token, space ? spaceOrigins(config, space) : [new URL(config.baseUrl).origin], read)).host;
 }
 
 // The domain of a moderator of the space. Throws 401 without a valid token, 403 for other domains.
@@ -121,7 +121,7 @@ function queueItem(config: Config, space: SpaceConfig, item: StoredItem, dialogs
         id: item.id,
         ...(item.url ? { url: item.url } : {}),
         ...(item.title !== undefined ? { title: item.title } : {}),
-        content_html: item.content_html + fallbackLine(origin, internal.source) + (note ? fallbackLine(note, reviewUrl) : '') + FALLBACK,
+        content_html: item.content_html + fallbackLine(origin, internal.encrypted ? undefined : internal.source) + (note ? fallbackLine(note, reviewUrl) : '') + FALLBACK,
         date_published: internal.submittedAt,
         ...(item.authors ? { authors: item.authors } : {}),
         _source: {

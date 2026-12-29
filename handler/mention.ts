@@ -1,17 +1,19 @@
 // The webmention endpoints, with source and target (form-encoded or JSON):
-//   POST /groups/:group/comment, /comments/:feed/comment   RFC-4 submissions: new posts and comments, RFC-16 reactions
+//   POST /groups/:group/comment, /comments/:feed/comment   RFC-4 submissions: new posts and comments, RFC-16 reactions;
+//                                                          with source_key if they are encrypted (RFC-19)
 //   POST /comments/:feed/mention                           mentions of a post of the feed, republished as a link
 // Synchronous checks reject bad requests with 400; accepted submissions get 201 with a status page in
 // Location and are processed asynchronously, one at a time.
 import { allSpaces, getConfig, isModerator, SpaceConfig } from '../lib/config';
+import { takesEncrypted } from '../lib/encrypted';
 import { InvalidRequestError, NotFoundError } from '../lib/exceptions';
 import { checkSourceUrl } from '../lib/fetch';
 import { depthOf, newCommentGuid, newPostGuid, parentGuidOf, postGuidOf } from '../lib/ids';
 import { log as rootLog, LogContext } from '../lib/log';
-import { checkArchivePost, checkCommentAllowed, checkFeedPost, checkMentionAllowed, processSubmission } from '../lib/processor';
+import { checkArchivePost, checkCommentAllowed, checkFeedPost, checkMentionAllowed, processSubmission, rateQueued } from '../lib/processor';
 import { enqueue } from '../lib/queue';
 import { IncomingHttpRequest } from '../lib/server-common';
-import { checkGuid, checkUrlParam } from '../lib/params';
+import { checkGuid, checkSourceKey, checkUrlParam } from '../lib/params';
 import { getStatus, setStatus } from '../lib/status';
 import {
     findComment, findInQueue, findMention, findPending, findPublishedPost, findQueuedSource, findSource, isReview, isSourceGuid, postExists, readComments,
@@ -19,14 +21,31 @@ import {
 } from '../lib/storage';
 import { normalizeFeedRef, ownOrigins, parseTarget, sourceKey, statusUrl, Target } from '../lib/urls';
 
-// Sources that are currently queued or processed, per space: source key -> guid.
-const pending = new Map<string, string>();
+interface PendingSource {
+    guid: string;
+    target: string;
+    mention: boolean;
+    // the source_key of each webmention that is queued or processed (RFC-19); undefined: without one
+    keys: Set<string | undefined>;
+}
+
+// Sources that are currently queued or processed, by space and source. A source is queued again only with another
+// source_key: a webmention with a wrong one, which anybody can send, must not get in the way of the right one.
+const pending = new Map<string, PendingSource>();
+// Webmentions of one source, with different keys, that may be queued.
+export const MAX_PENDING_KEYS = 5;
+
+function done(id: string, key?: string) {
+    const entry = pending.get(id);
+    if (entry?.keys.delete(key) && !entry.keys.size) pending.delete(id);
+}
 
 // ---- Rating again what the model couldn't rate ----
 
 // In the `ai` mode, a submission that the model couldn't rate (e.g. its provider was overloaded) waits in the queue.
 // Every RERATE_INTERVAL_MS, such submissions are processed again, as if re-sent, at most RERATE_MAX_TIMES each: the
-// model may rate them now, and publish them.
+// model may rate them now, and publish them. The key of an encrypted source (RFC-19) is gone by then, so these are
+// rated as they are in the queue, and only if the model may see them.
 export const RERATE_INTERVAL_MS = 10 * 60_000;
 export const RERATE_MAX_TIMES = 6;
 // By space path and guid: how often it was processed again.
@@ -37,19 +56,20 @@ const rerateLog = rootLog.sub('moderation');
 export async function rerateUnrated(): Promise<void> {
     for (const space of allSpaces(getConfig()).filter(s => s.moderation.mode == 'ai')) {
         for (const item of await readQueue(space.path)) {
-            const { source, target, kind, moderation } = item._rssmention;
+            const { source, target, kind, moderation, encrypted } = item._rssmention;
             const times = reratings.get(`${space.path} ${item.id}`) ?? 0;
             const key = `${space.path} ${sourceKey(source)}`;
-            if (isReview(item) || moderation || times >= RERATE_MAX_TIMES || pending.has(key)) continue;
+            if (isReview(item) || moderation || encrypted && !space.moderation.encrypted || times >= RERATE_MAX_TIMES || pending.has(key)) continue;
             reratings.set(`${space.path} ${item.id}`, times + 1);
-            pending.set(key, item.id);
+            pending.set(key, { guid: item.id, target, mention: kind == 'mention', keys: new Set([undefined]) });
             rerateLog.info('Rating {0} again', item.id);
             try {
-                enqueue(() => processSubmission({ space, guid: item.id, source, target, update: false, queued: true, ...(kind == 'mention' ? { mention: true } : {}) })
-                    .finally(() => pending.delete(key)));
+                enqueue(() => (encrypted ? rateQueued(space, item.id)
+                    : processSubmission({ space, guid: item.id, source, target, update: false, queued: true, ...(kind == 'mention' ? { mention: true } : {}) }))
+                    .finally(() => done(key)));
             } catch {
                 // The processing queue is full: next time.
-                pending.delete(key);
+                done(key);
                 reratings.set(`${space.path} ${item.id}`, times);
             }
         }
@@ -151,6 +171,11 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
         throw new InvalidRequestError('This feed does not accept mentions');
     const source = checkUrlParam(event.body?.source, 'source');
     const target = checkUrlParam(event.body?.target, 'target');
+    const encryptionKey = checkSourceKey(event.body?.source_key);
+    if (encryptionKey && mention)
+        throw new InvalidRequestError('source_key is for the comment endpoint only; mentions can not be encrypted');
+    if (encryptionKey && !takesEncrypted(config, space))
+        throw new InvalidRequestError('Encrypted submissions need an https endpoint');
 
     const sourceProblem = checkSourceUrl(source);
     if (sourceProblem)
@@ -160,7 +185,9 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
     const parsedTarget = parseTarget(config, space, target);
 
     const key = `${space.path} ${sourceKey(source)}`;
-    if (pending.has(key))
+    const running = pending.get(key);
+    if (running && (running.keys.has(encryptionKey) || running.keys.size >= MAX_PENDING_KEYS || running.mention != mention
+        || normalizeFeedRef(config, running.target, space) != normalizeFeedRef(config, target, space)))
         throw new InvalidRequestError('This source is already being processed');
 
     let guid: string;
@@ -171,7 +198,7 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
         if ((queued._rssmention.kind == 'mention') != mention)
             throw new InvalidRequestError(mention ? 'This source was submitted as a comment; send it to the comment endpoint'
                 : 'This source was submitted as a mention; send it to the mention endpoint');
-        if (normalizeFeedRef(queued._rssmention.target, space) != normalizeFeedRef(target, space))
+        if (normalizeFeedRef(config, queued._rssmention.target, space) != normalizeFeedRef(config, target, space))
             throw new InvalidRequestError('An edited submission must keep its target');
         guid = queued.id;
     } else if (existing) {
@@ -182,31 +209,43 @@ async function submit(log: LogContext, event: IncomingHttpRequest, mention: bool
             throw new InvalidRequestError(mention ? 'This source was submitted as a comment; send it to the comment endpoint'
                 : 'This source was submitted as a mention; send it to the mention endpoint');
         const published = mentionItem ?? (parentGuidOf(existing) ? await findComment(space.path, existing) : await findPublishedPost(space.path, existing));
-        if (published && normalizeFeedRef(published._rssmention.target, space) != normalizeFeedRef(target, space))
+        if (published && normalizeFeedRef(config, published._rssmention.target, space) != normalizeFeedRef(config, target, space))
             throw new InvalidRequestError('An edited submission must keep its target');
         guid = existing;
-    } else {
+    } else if (running)
+        guid = running.guid;
+    else {
         await checkTarget(space, parsedTarget, mention, source);
         guid = await newGuid(space, parsedTarget);
         if (parsedTarget.kind != 'group' && depthOf(guid) > space.comments.maxDepth && !space.reactions)
             throw new InvalidRequestError('Maximum comment depth reached');
     }
 
-    pending.set(key, guid);
+    // Another webmention of the source may have come in since the first check.
+    const entry = pending.get(key) ?? { guid, target, mention, keys: new Set() };
+    if (entry.guid != guid || entry.keys.has(encryptionKey))
+        throw new InvalidRequestError('This source is already being processed');
+    pending.set(key, entry);
+    entry.keys.add(encryptionKey);
     setStatus(space.path, guid, { status: 'waiting' });
     try {
         enqueue(async () => {
             try {
-                await processSubmission({ space, guid, source, target, update: !!existing, ...(mention ? { mention } : {}), ...(queued ? { queued: true } : {}) });
+                // One with another key may have been published or queued since then.
+                const update = !!existing || !!await findSource(space.path, sourceKey(source));
+                const waits = !update && !!await findQueuedSource(space.path, sourceKey(source));
+                await processSubmission({
+                    space, guid, source, target, update, ...(mention ? { mention } : {}), ...(waits ? { queued: true } : {}), ...(encryptionKey ? { key: encryptionKey } : {}),
+                });
             } catch (err) {
                 setStatus(space.path, guid, { status: 'failure', code: 'internal', text: 'Internal error while processing the submission' });
                 throw err;
             } finally {
-                pending.delete(key);
+                done(key, encryptionKey);
             }
         });
     } catch (err) {
-        pending.delete(key);
+        done(key, encryptionKey);
         setStatus(space.path, guid, { status: 'failure', code: 'queue-full', text: 'Too many pending submissions' });
         throw err;
     }

@@ -136,10 +136,23 @@ function nothing(s: Site): HTMLElement {
     ]);
 }
 
-function footer(s: Site): HTMLElement {
+const outside = (url: string, text: string) => newHtml('a', {href: url, target: '_blank', rel: 'noopener'}, text);
+
+/** What this site is, and how to take part: the web interface only shows the forum, writing needs a client. */
+function aboutForum(): HTMLElement {
+    return newHtml('div', {class: 'fb-about'}, [
+        newHtml('p', {}, ['This is a ', outside('https://bigwide.net/', 'Big Wide'), ' forum, running on ',
+            outside('https://bigwide.net/software/rssmention/', 'rssmention'), '. Its boards are feeds that you can follow in any feed reader.']),
+        newHtml('p', {}, ['This website is for reading only. To post, comment or react, you need an app that supports Big Wide. So far, the only one is ',
+            outside('https://downread.com/', 'Downread'), '.']),
+    ]);
+}
+
+export function footer(s: Site): HTMLElement {
     const foot = newHtml('footer', {class: 'fb-footer'});
     if (s.footer?.markdown.trim())
         addHtml(foot, 'div', {class: 'fb-footer-text fb-md'}, siteMarkdown(s, s.footer.markdown, s.footer.url));
+    foot.appendChild(aboutForum());
     if (s.boards.length)
         addHtml(foot, 'p', {}, ['Feeds: ', ...s.boards.flatMap((b, i) => [i ? ', ' : '',
             newHtml('a', {href: b.url, type: 'application/feed+json', target: '_blank', rel: 'noopener'}, b.title)])]);

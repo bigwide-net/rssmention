@@ -44,6 +44,8 @@ export interface ItemInternal {
     submittedAt: string;
     failure?: { code: string, text: string };
     edit?: boolean;
+    // the source is encrypted (RFC-19), so nothing links to it; its key isn't stored
+    encrypted?: true;
     replacedByAdmin?: boolean;
     // the moderator (domain) or "admin" who approved or rejected the item in the moderation queue
     approvedBy?: string;

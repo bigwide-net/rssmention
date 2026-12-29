@@ -2,6 +2,7 @@
 // put into the moderation queue, where moderators approve or reject it.
 import { getConfig, isModerator, SpaceConfig, SubmissionRules } from './config';
 import { decodeEntities, escapeHtml, MAX_TITLE_LENGTH, MAX_URL_LENGTH, processContent, processTitle } from './content';
+import { decryptSource, EncryptionError, privateFailure } from './encrypted';
 import { FeedParseError, findSourceItem, parseFeed, SourceFeed, SourceItem } from './feed-parse';
 import { fetchFeed } from './fetch';
 import { depthOf, parentGuidOf, postGuidOf } from './ids';
@@ -19,7 +20,7 @@ import {
     SOURCE_ABOUT, StoredItem, updateComment, updateMention, updatePublishedPost, withGroupLock, writePostMeta,
     SHARE_LIMIT,
 } from './storage';
-import { encodeGuid, itemUrl, normalizeFeedRef, sourceFeeds } from './urls';
+import { encodeGuid, itemUrl, normalizeFeedRef, sourceFeeds, withoutFragment } from './urls';
 
 // A submitted item's pubDate is republished if it is at most this far from the submission time.
 export const PUBDATE_TOLERANCE_MS = 30 * 60 * 1000;
@@ -39,6 +40,8 @@ export interface Submission {
     mention?: boolean;
     // the source waits in the moderation queue: the resubmission replaces it there
     queued?: boolean;
+    // the key of an encrypted source (RFC-19): only in memory, until the submission is processed
+    key?: string;
 }
 
 export interface Failure {
@@ -124,7 +127,9 @@ export function buildItem(space: SpaceConfig, sub: Submission, src: SourceItem, 
     const rules = rulesFor(space, sub.guid);
     const kind = kindOf(sub.guid);
     // The link is optional: one that isn't an absolute http(s) URL of sensible length is dropped.
-    const url = httpUrl(src.url, MAX_URL_LENGTH);
+    // The address of an encrypted source is never published.
+    const link = httpUrl(src.url, MAX_URL_LENGTH);
+    const url = sub.key && link && withoutFragment(link) == withoutFragment(sub.source) ? undefined : link;
     const item: StoredItem = {
         id: sub.guid,
         ...(url ? { url } : {}),
@@ -139,6 +144,7 @@ export function buildItem(space: SpaceConfig, sub: Submission, src: SourceItem, 
             target: sub.target,
             submittedAt: submittedAt.toISOString(),
             ...(sub.update ? { edit: true } : {}),
+            ...(sub.key ? { encrypted: true as const } : {}),
             ...(src.allowComments !== undefined ? { allowComments: src.allowComments } : {}),
             ...(src.notifyReplies === false ? { notifyReplies: false as const } : {}),
         },
@@ -147,7 +153,7 @@ export function buildItem(space: SpaceConfig, sub: Submission, src: SourceItem, 
 
     if (!src.inReplyTo)
         return failed('in-reply-to-missing', `The ${kind.toLowerCase()} has no inReplyTo (source:inReplyTo / _source.inReplyTo)`);
-    if (normalizeFeedRef(src.inReplyTo, space) != normalizeFeedRef(sub.target, space))
+    if (normalizeFeedRef(getConfig(), src.inReplyTo, space) != normalizeFeedRef(getConfig(), sub.target, space))
         return failed('in-reply-to-mismatch', `inReplyTo (${quote(src.inReplyTo)}) does not match the target (${quote(sub.target)})`);
 
     const title = processTitle(src.title, rules.title, kind);
@@ -220,7 +226,7 @@ export function buildMention(space: SpaceConfig, sub: Submission, src: SourceIte
     if (link.hostname.toLowerCase() != new URL(sub.source).hostname.toLowerCase())
         return failed('link-mismatch', `The link of the mention must be on the host of the source feed (${new URL(sub.source).hostname})`);
 
-    const repliesTo = src.inReplyTo && normalizeFeedRef(src.inReplyTo, space) == normalizeFeedRef(sub.target, space);
+    const repliesTo = src.inReplyTo && normalizeFeedRef(getConfig(), src.inReplyTo, space) == normalizeFeedRef(getConfig(), sub.target, space);
     if (!repliesTo) {
         const haystack = [src.html ? decodeEntities(src.html) : '', src.markdown ?? '', src.text ?? ''].join('\n');
         const refs = [...(post.url ? [post.url] : []), ...space.feeds!.flatMap(f => [`${f}#${post.external}`, `${f}#${encodeGuid(post.external)}`])];
@@ -425,12 +431,12 @@ async function withdrawQueued(space: SpaceConfig, guid: string): Promise<void> {
     setStatus(space.path, guid, { status: 'deleted' });
 }
 
-// What auto-moderation learns about a submission.
-function moderatedSubmission(item: StoredItem, src: SourceItem): ModeratedSubmission {
+// What auto-moderation learns about a submission. `src` is needed for mentions only.
+function moderatedSubmission(item: StoredItem, src?: SourceItem): ModeratedSubmission {
     const kind = item._rssmention.kind;
     return {
         kind,
-        text: kind == 'mention' ? mentionModerationText(item, src) : item._source?.markdown ?? item.content_html,
+        text: kind == 'mention' && src ? mentionModerationText(item, src) : item._source?.markdown ?? item.content_html,
         ...(item.title ? { title: item.title } : {}),
         ...(item.authors?.[0] ? { author: item.authors[0].name } : {}),
         ...(item._source?.accounts?.socialspec ? { account: item._source.accounts.socialspec } : {}),
@@ -443,12 +449,12 @@ function moderatedSubmission(item: StoredItem, src: SourceItem): ModeratedSubmis
 const byModerator = (space: SpaceConfig, item: StoredItem) => isModerator(space, new URL(item._rssmention.source).hostname);
 
 // Whether a validated submission is published at once, as the space's moderation mode decides. A moderator's is,
-// in every mode, without a rating.
+// in every mode, without a rating. Encrypted submissions go to the model only if the space allows it (RFC-19).
 async function moderate(space: SpaceConfig, item: StoredItem, src: SourceItem): Promise<{ publish: boolean, rating?: ModerationRating }> {
     const mode = space.moderation.mode;
     if (byModerator(space, item)) return { publish: true };
     if (mode == 'auto') return { publish: true };
-    if (mode == 'manual') return { publish: false };
+    if (mode == 'manual' || item._rssmention.encrypted && !space.moderation.encrypted) return { publish: false };
     const rating = await processorDeps.rate(space, moderatedSubmission(item, src));
     return { publish: autoApproves(space, rating), ...(rating ? { rating } : {}) };
 }
@@ -459,6 +465,55 @@ async function queueSubmission(space: SpaceConfig, item: StoredItem): Promise<vo
         return recordFailure(space, item, { code: 'moderation-queue-full', text: 'Too many submissions are waiting for a moderator; please try again later' });
     setStatus(space.path, item.id, { status: 'pending' });
     log.info('Queued {0} for moderation', item.id);
+}
+
+/**
+ * Publishes a submission without a moderator, instead of an earlier version that waits, and puts it into the queue for
+ * review if the space wants that. Returns the failure if the target is gone or full. With `waiting`, that entry of the
+ * queue is published, unless it was decided or replaced by now.
+ */
+async function publishDirectly(space: SpaceConfig, item: StoredItem, waiting?: StoredItem): Promise<Failure | undefined> {
+    const isMention = item._rssmention.kind == 'mention';
+    const result = await withGroupLock(space.path, async () => {
+        if (waiting && !await stillWaits(space, waiting)) return undefined;
+        const published = await publishItem(space, item);
+        if ('failure' in published) return { published };
+        const pubUrl = await publishedItemUrl(space, item.id);
+        // An earlier version that waits for a moderator is outdated now.
+        await removeFromQueue(space.path, i => i.id == item.id);
+        // A moderator's own submission needs no review.
+        if (space.moderation.review && !byModerator(space, item)) await putReviewInQueue(space.path, item, pubUrl);
+        return { published, pubUrl };
+    });
+    if (!result) return undefined;
+    const { published, pubUrl } = result;
+    if ('failure' in published) return published.failure;
+    setStatus(space.path, item.id, { status: 'success', pubDate: published.pubDate, pubUrl: pubUrl!, ...(isMention ? { kind: 'mention' } : {}) });
+    log.info('Published {0}{1}', item.id, isMention ? ' (mention)' : '');
+    if (!isMention) notifyPublished(space, item.id, published.previous);
+    return undefined;
+}
+
+const stillWaits = async (space: SpaceConfig, item: StoredItem) =>
+    (await findPending(space.path, item.id))?._rssmention.submittedAt == item._rssmention.submittedAt;
+
+/**
+ * Has the model rate a submission that waits in the queue without a rating, as it is stored there, and publishes it if
+ * acceptable. For encrypted ones (RFC-19), whose source can't be read again without the key.
+ */
+export async function rateQueued(space: SpaceConfig, guid: string): Promise<void> {
+    const waiting = await findPending(space.path, guid);
+    const rating = waiting && await processorDeps.rate(space, moderatedSubmission(waiting));
+    if (!rating) return;
+    const item = { ...waiting, _rssmention: { ...waiting._rssmention, moderation: rating } };
+    if (!autoApproves(space, rating)) {
+        await withGroupLock(space.path, async () => await stillWaits(space, waiting) && putInQueue(space.path, item));
+        return;
+    }
+    const failure = await publishDirectly(space, item, waiting);
+    if (!failure) return;
+    await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == guid));
+    await recordFailure(space, item, failure);
 }
 
 export type ModerationOutcome =
@@ -547,7 +602,7 @@ async function processReaction(space: SpaceConfig, sub: Submission, src: SourceI
     const what = text ? 'reaction' : 'removal of a reaction';
     if (!src.inReplyTo)
         return fail({ code: 'in-reply-to-missing', text: `The ${what} has no inReplyTo (source:inReplyTo / _source.inReplyTo)` });
-    if (normalizeFeedRef(src.inReplyTo, space) != normalizeFeedRef(sub.target, space))
+    if (normalizeFeedRef(getConfig(), src.inReplyTo, space) != normalizeFeedRef(getConfig(), sub.target, space))
         return fail({ code: 'in-reply-to-mismatch', text: `inReplyTo (${quote(src.inReplyTo)}) does not match the target (${quote(sub.target)})` });
     const { account, failure } = verifySocialSpec(src.socialSpec, sub.source);
     if (failure == 'missing')
@@ -601,12 +656,13 @@ export async function processSubmission(submission: Submission): Promise<void> {
         _rssmention: {
             kind: sub.mention ? 'mention' : parentGuidOf(sub.guid) ? 'comment' : 'post',
             source: sub.source, target: sub.target, submittedAt: submittedAt.toISOString(), ...(sub.update ? { edit: true } : {}),
+            ...(sub.key ? { encrypted: true } : {}),
         },
     };
     // An unreadable source changes nothing: the version that waits in the moderation queue stays.
     const fail = async (failure: Failure, item = placeholder, unreadable = false) => {
         if (sub.queued && !unreadable) await withGroupLock(space.path, () => removeFromQueue(space.path, i => i.id == sub.guid));
-        return recordFailure(space, item, failure);
+        return recordFailure(space, item, sub.key ? privateFailure(failure) : failure);
     };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
     // A known source with a reply guid but no published comment set a reaction (RFC-16): only reactions have such guids.
@@ -616,7 +672,7 @@ export async function processSubmission(submission: Submission): Promise<void> {
     try {
         res = await processorDeps.fetchFeed(sub.source);
     } catch (err: any) {
-        return fail({ code: 'fetch-failed', text: err.message }, placeholder, true);
+        return fail({ code: 'fetch-failed', text: sub.key ? 'The source could not be fetched' : err.message }, placeholder, true);
     }
     // Only a 410 deletes; a 404 or any other error changes nothing (RFC-4 "Edits and deletes"). Mentions keep
     // RFC-11's rule, under which a 404 withdraws them too.
@@ -632,16 +688,20 @@ export async function processSubmission(submission: Submission): Promise<void> {
 
     let feed;
     try {
-        feed = parseFeed(res.body);
+        feed = parseFeed(await decryptSource(res.body, sub.key));
     } catch (err: any) {
+        // Anybody can send a webmention without the key or with a wrong one: it changes nothing (RFC-19).
+        if (err instanceof EncryptionError) return fail({ code: err.code, text: err.message }, placeholder, true);
         if (err instanceof FeedParseError) return fail({ code: 'invalid-feed', text: err.message }, placeholder, true);
         throw err;
     }
     const fragment = fragmentOf(sub.source);
+    if (sub.key && feed.items.length > 1)
+        return fail({ code: 'ambiguous-source', text: 'An encrypted source must have only one item' });
     const first = findSourceItem(feed, fragment);
     if (first == 'ambiguous')
         return fail({ code: 'ambiguous-source', text: 'The source feed has more than one item; add #guid to the source URL' });
-    const found = first ? { item: first } : fragment ? await searchPages(sub.source, feed, f => f.items.find(i => i.guid == fragment)) : { complete: true };
+    const found = first ? { item: first } : fragment && !sub.key ? await searchPages(sub.source, feed, f => f.items.find(i => i.guid == fragment)) : { complete: true };
     const src = found.item;
     if (!src) {
         if (sub.queued && 'complete' in found && found.complete) return withdrawQueued(space, sub.guid);
@@ -681,24 +741,9 @@ export async function processSubmission(submission: Submission): Promise<void> {
     const rejected = !sub.update && !sub.mention && parent ? await checkCommentAllowed(space, parent) : undefined;
     if (rejected) return fail(rejected, item);
 
-    const isMention = item._rssmention.kind == 'mention';
     const { publish, rating } = await moderate(space, item, src);
     if (rating) item._rssmention.moderation = rating;
     if (!publish) return queueSubmission(space, item);
-
-    const result = await withGroupLock(space.path, async () => {
-        const published = await publishItem(space, item);
-        if ('failure' in published) return { published };
-        const pubUrl = await publishedItemUrl(space, sub.guid);
-        // An earlier version that waits for a moderator is outdated now.
-        await removeFromQueue(space.path, i => i.id == sub.guid);
-        // A moderator's own submission needs no review.
-        if (space.moderation.review && !byModerator(space, item)) await putReviewInQueue(space.path, item, pubUrl);
-        return { published, pubUrl };
-    });
-    const { published, pubUrl } = result;
-    if ('failure' in published) return fail(published.failure, item);
-    setStatus(space.path, sub.guid, { status: 'success', pubDate: published.pubDate, pubUrl: pubUrl!, ...(isMention ? { kind: 'mention' } : {}) });
-    log.info('Published {0}{1}', sub.guid, isMention ? ' (mention)' : '');
-    if (!isMention) notifyPublished(space, sub.guid, published.previous);
+    const unpublished = await publishDirectly(space, item);
+    if (unpublished) return fail(unpublished, item);
 }
