@@ -1,6 +1,6 @@
 // Asynchronous processing of accepted webmentions: fetch the source, validate, moderate, then publish or
 // put into the moderation queue, where moderators approve or reject it.
-import { getConfig, isModerator, SpaceConfig, SubmissionRules } from './config';
+import { allowsChange, getConfig, isModerator, SpaceConfig, SubmissionRules } from './config';
 import { decodeEntities, escapeHtml, MAX_TITLE_LENGTH, MAX_URL_LENGTH, processContent, processTitle } from './content';
 import { decryptSource, EncryptionError, privateFailure } from './encrypted';
 import { FeedParseError, findSourceItem, parseFeed, SourceFeed, SourceItem } from './feed-parse';
@@ -16,8 +16,8 @@ import { time } from './server-common';
 import { count } from './stats';
 import { setStatus } from './status';
 import {
-    addFailedComment, addFailedMention, addPublishedComment, addPublishedMention, appendToLog, deleteCommentTree, deleteMention, deletePost,
-    findComment, findPending, findPublishedPost, isReview, putInQueue, putReviewInQueue, readPostMeta, removeFromQueue, removeReactionOf, SentMention, setReaction, setSource,
+    addFailedComment, addFailedMention, addPublishedComment, addPublishedMention, appendToLog, deleteComment, deleteMention, deletePost,
+    findComment, findPending, findPublishedPost, isDeleted, isReview, putInQueue, putReviewInQueue, readPostMeta, removeFromQueue, removeReactionOf, SentMention, setReaction, setSource,
     SOURCE_ABOUT, StoredItem, updateComment, updateMention, updatePublishedPost, withGroupLock, writePostMeta,
     SHARE_LIMIT,
 } from './storage';
@@ -53,6 +53,8 @@ export interface Failure {
 export const processorDeps = { fetchFeed, rate: rateSubmission };
 
 const log = rootLog.sub('processor');
+
+const TOO_LATE_TO_DELETE = 'It is too late to delete this; it stays published';
 
 export function rulesFor(space: SpaceConfig, guid: string): SubmissionRules {
     return parentGuidOf(guid) ? space.comments : space.posts;
@@ -328,8 +330,11 @@ export async function checkCommentAllowed(space: SpaceConfig, parentGuid: string
     if (!space.acceptComments && !reaction) return { code: 'comments-disabled', text: 'This feed does not accept comments' };
     const meta = await readPostMeta(space.path, postGuidOf(parentGuid));
     if (!meta) return { code: 'target-gone', text: 'The post does not exist (anymore)' };
-    if (parentGuid != meta.guid && !(await findComment(space.path, parentGuid)))
-        return { code: 'target-gone', text: 'The comment does not exist (anymore)' };
+    if (parentGuid != meta.guid) {
+        const comment = await findComment(space.path, parentGuid);
+        if (!comment) return { code: 'target-gone', text: 'The comment does not exist (anymore)' };
+        if (isDeleted(comment)) return { code: 'target-gone', text: 'The comment was deleted' };
+    }
     if (!meta.allowComments) return { code: 'comments-disabled', text: 'Comments are disabled for this post' };
     if (reaction) return undefined;
     if (depthOf(parentGuid) + 1 > space.comments.maxDepth)
@@ -408,7 +413,9 @@ export async function publishItem(space: SpaceConfig, item: StoredItem): Promise
             const archive = await appendToLog(space.path, 'published', item);
             await writePostMeta(space.path, { guid: item.id, archive, allowComments: item._rssmention.allowComments ?? true, counts: {}, total: 0 });
         }
-    } else {
+    } else if (isDeleted(await findComment(space.path, item.id)))
+        return { failure: { code: 'target-gone', text: 'The comment has been deleted' } };
+    else {
         const replaced = await updateComment(space.path, item.id, replace);
         if (!replaced) {
             if (item._rssmention.edit) return { failure: { code: 'target-gone', text: 'The comment has been deleted' } };
@@ -433,7 +440,7 @@ async function deleteItem(space: SpaceConfig, guid: string, mention: boolean): P
     await withGroupLock(space.path, async () => {
         await removeFromQueue(space.path, i => i.id == guid);
         if (mention) await deleteMention(space.path, guid);
-        else if (parentGuidOf(guid)) await deleteCommentTree(space.path, guid);
+        else if (parentGuidOf(guid)) await deleteComment(space.path, guid);
         else await deletePost(space.path, guid);
     });
     setStatus(space.path, guid, { status: 'deleted' });
@@ -565,7 +572,7 @@ export async function approveSubmission(space: SpaceConfig, guid: string, by: st
 /**
  * Rejects an entry of the moderation queue, and tells its author `reason` on the status page (Feed Submissions
  * `moderation-rejected`). A waiting submission is dropped; a published earlier version stays. A published
- * item under review is removed from the site, with all replies to it. Returns false if the entry isn't in
+ * item under review is removed from the site: a post with all replies to it, a comment as in deleteComment(). Returns false if the entry isn't in
  * the queue.
  */
 export async function rejectSubmission(space: SpaceConfig, guid: string, by: string, reason?: string): Promise<boolean> {
@@ -665,9 +672,11 @@ export async function processSubmission(submission: Submission): Promise<void> {
     const space = sub.space;
     const rules = rulesFor(space, sub.guid);
     // Mentions can always be updated and deleted, like webmentions in general.
-    const mayDelete = sub.mention || rules.allowDelete;
-    const mayEdit = sub.mention || rules.allowEdit;
     const submittedAt = time.now();
+    const published = !sub.update || sub.mention ? undefined
+        : parentGuidOf(sub.guid) ? await findComment(space.path, sub.guid) : await findPublishedPost(space.path, sub.guid);
+    const mayDelete = sub.mention || allowsChange(rules.allowDelete, published?.date_published, submittedAt);
+    const mayEdit = sub.mention || allowsChange(rules.allowEdit, published?.date_published, submittedAt);
     const placeholder: StoredItem = {
         id: sub.guid, content_html: '', date_published: submittedAt.toISOString(),
         _rssmention: {
@@ -683,7 +692,7 @@ export async function processSubmission(submission: Submission): Promise<void> {
     };
     log.info('Processing {0} from {1}', sub.guid, sub.source);
     // A known source with a reply guid but no published comment set a reaction: only reactions have such guids.
-    const reactionSource = sub.update && !sub.mention && !!parentGuidOf(sub.guid) && !(await findComment(space.path, sub.guid));
+    const reactionSource = sub.update && !sub.mention && !!parentGuidOf(sub.guid) && !published;
 
     let res;
     try {
@@ -698,10 +707,12 @@ export async function processSubmission(submission: Submission): Promise<void> {
         return withdrawQueued(space, sub.guid);
     if (gone && reactionSource)
         return withdrawReaction(space, sub.guid);
+    if (gone && isDeleted(published))
+        return setStatus(space.path, sub.guid, { status: 'deleted' });
     if (gone && sub.update && mayDelete)
         return deleteItem(space, sub.guid, !!sub.mention);
     if (res.status < 200 || res.status >= 300)
-        return fail({ code: 'fetch-failed', text: `The source returned HTTP ${res.status}` }, placeholder, true);
+        return fail({ code: 'fetch-failed', text: gone && published && rules.allowDelete ? TOO_LATE_TO_DELETE : `The source returned HTTP ${res.status}` }, placeholder, true);
 
     let feed;
     try {
@@ -724,9 +735,13 @@ export async function processSubmission(submission: Submission): Promise<void> {
     if (!src) {
         if (sub.queued && 'complete' in found && found.complete) return withdrawQueued(space, sub.guid);
         if (reactionSource && 'complete' in found && found.complete) return withdrawReaction(space, sub.guid);
-        if (sub.update && mayDelete && 'complete' in found && found.complete) return deleteItem(space, sub.guid, !!sub.mention);
-        return fail({ code: 'item-not-found', text: 'The item was not found in the source feed' });
+        const complete = 'complete' in found && found.complete;
+        if (complete && isDeleted(published)) return setStatus(space.path, sub.guid, { status: 'deleted' });
+        if (sub.update && mayDelete && complete) return deleteItem(space, sub.guid, !!sub.mention);
+        return fail({ code: 'item-not-found', text: complete && published && rules.allowDelete ? TOO_LATE_TO_DELETE : 'The item was not found in the source feed' });
     }
+    // Its replies answered what it said: a stub never gets a new text.
+    if (isDeleted(published)) return fail({ code: 'edit-not-allowed', text: 'The comment was deleted, and can not be published again' });
     // The Reactions RFC: in a space with reactions, a new reply with one character of visible text is a reaction, and
     // one without a removal. A published comment stays a comment.
     if (space.reactions && !sub.mention && parentGuidOf(sub.guid) && (!sub.update || reactionSource)) {
@@ -744,9 +759,8 @@ export async function processSubmission(submission: Submission): Promise<void> {
     const { item, failure } = await classify(space, sub, src, submittedAt);
     if (sub.update && !sub.mention) {
         // Changing notifyReplies alone is always allowed, and needs no moderation (Feed Submissions).
-        const published = parentGuidOf(sub.guid) ? await findComment(space.path, sub.guid) : await findPublishedPost(space.path, sub.guid);
         if (published && !failure && sameExceptNotifyReplies(published, item)) return updateNotifyReplies(space, published, item);
-        if (!mayEdit) return fail({ code: 'edit-not-allowed', text: 'Editing is not allowed here; only notifyReplies can be changed' });
+        if (!mayEdit) return fail({ code: 'edit-not-allowed', text: rules.allowEdit ? 'It is too late to edit this; only notifyReplies can be changed' : 'Editing is not allowed here; only notifyReplies can be changed' });
     }
     if (failure) {
         // A mention that no longer refers to the post is withdrawn.

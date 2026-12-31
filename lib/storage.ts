@@ -22,6 +22,7 @@ import path from 'path';
 import { getConfig } from './config';
 import { isSelfOrDescendant, parentGuidOf, postGuidOf } from './ids';
 import type { StoredRating } from './moderation';
+import { time } from './server-common';
 
 export const FEED_FILE_SIZE = 50;
 export const JSON_FEED_VERSION = 'https://jsonfeed.org/version/1.1';
@@ -61,6 +62,8 @@ export interface ItemInternal {
     notifyReplies?: false;
     // mentions sent for the published item: each account is notified once per item
     mentioned?: SentMention[];
+    // a deleted comment that is kept without its content and author, because it has replies
+    deleted?: true;
     // JSON Feed Archives index of a published post: 0 for the first post of a group, never changed or used again
     index?: number;
 }
@@ -356,34 +359,52 @@ export async function updateComment(space: string, guid: string, update: (item: 
     return old;
 }
 
-// Removes a comment and all replies to it. Returns the number of removed comments.
-export async function deleteCommentTree(space: string, guid: string): Promise<number> {
-    const postGuid = postGuidOf(guid);
-    const parent = parentGuidOf(guid)!;
-    const meta = await readPostMeta(space, postGuid);
-    if (!meta) return 0;
-    const file = commentsPath(space, parent, 'published');
-    const items = await readItems(file);
-    if (!items.some(i => i.id == guid)) return 0;
-    await writeItems(file, items.filter(i => i.id != guid), `Replies to ${parent}`);
+export const isDeleted = (item: StoredItem | undefined) => !!item?._rssmention.deleted;
 
-    let removed = 1;
-    const dir = postDir(space, postGuid);
-    for (const f of await fs.readdir(dir)) {
-        const m = /^comments-(published|failed)-(.+)\.json$/.exec(f);
-        if (!m || !isSelfOrDescendant(m[2], guid)) continue;
-        if (m[1] == 'published') removed += (await readItems(path.join(dir, f))).length;
-        await fs.rm(path.join(dir, f), { force: true });
-    }
-    for (const key of Object.keys(meta.counts))
-        if (isSelfOrDescendant(key, guid)) delete meta.counts[key];
+// What stays of a deleted comment with replies: its place in the thread.
+function stubOf({ id, date_published, _rssmention: { kind, source, target, submittedAt } }: StoredItem): StoredItem {
+    return {
+        id,
+        content_html: '<p><em>This comment was deleted.</em></p>',
+        date_published,
+        date_modified: time.now().toISOString(),
+        authors: [{ name: '[deleted]' }],
+        _rssmention: { kind, source, target, submittedAt, deleted: true },
+    };
+}
+
+/**
+ * Deletes a comment. One with replies is replaced with a stub, which keeps the replies and their addresses. One without
+ * is removed, and so are the stubs above it that have no other replies. Returns false if there is no such comment, or
+ * only its stub.
+ */
+export async function deleteComment(space: string, guid: string): Promise<boolean> {
+    const comment = await findComment(space, guid);
+    const meta = await readPostMeta(space, postGuidOf(guid));
+    if (!comment || !meta || isDeleted(comment)) return false;
     await deleteReactions(space, meta, guid);
-    meta.counts[parent] = Math.max(0, (meta.counts[parent] ?? 1) - 1);
-    meta.total = Math.max(0, meta.total - removed);
+    if ((await readComments(space, guid)).length) {
+        await updateComment(space, guid, stubOf);
+        await writePostMeta(space, meta);
+        // The review of the comment, and new replies that wait for a moderator: they can't be published anymore.
+        await removeFromQueue(space, i => i.id == guid || parentGuidOf(i.id) == guid && !isReview(i) && !i._rssmention.edit);
+        return true;
+    }
+    for (let gone = guid; ;) {
+        const parent = parentGuidOf(gone)!;
+        const left = (await readComments(space, parent)).filter(i => i.id != gone);
+        await writeItems(commentsPath(space, parent, 'published'), left, `Replies to ${parent}`);
+        for (const kind of ['published', 'failed'] as const) await fs.rm(commentsPath(space, gone, kind), { force: true });
+        delete meta.counts[gone];
+        meta.counts[parent] = left.length;
+        meta.total = Math.max(0, meta.total - 1);
+        await removeSources(space, gone);
+        await removeFromQueue(space, i => isSelfOrDescendant(i.id, gone));
+        if (left.length || !isDeleted(await findComment(space, parent))) break;
+        gone = parent;
+    }
     await writePostMeta(space, meta);
-    await removeSources(space, guid);
-    await removeFromQueue(space, i => isSelfOrDescendant(i.id, guid));
-    return removed;
+    return true;
 }
 
 // ---- mentions (feeds only), oldest first ----
@@ -502,16 +523,14 @@ export async function removeReactionOf(space: string, guid: string): Promise<boo
     return !!entry;
 }
 
-// Removes the reactions to the comment `guid` and its replies from the post's reactions and from `meta`, which the caller writes.
+// Removes the reactions to the comment `guid` from the post's reactions and from `meta`, which the caller writes.
 async function deleteReactions(space: string, meta: PostMeta, guid: string): Promise<void> {
     const all = await readReactions(space, meta.guid);
-    const targets = Object.keys(all).filter(t => isSelfOrDescendant(t, guid));
-    if (targets.length) {
-        targets.forEach(t => delete all[t]);
+    if (all[guid]) {
+        delete all[guid];
         await writeJson(reactionsPath(space, meta.guid), all);
     }
-    for (const key of Object.keys(meta.reactions ?? {}))
-        if (isSelfOrDescendant(key, guid)) delete meta.reactions![key];
+    delete meta.reactions?.[guid];
     if (meta.reactions && !Object.keys(meta.reactions).length) delete meta.reactions;
 }
 

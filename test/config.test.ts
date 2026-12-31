@@ -62,6 +62,13 @@ describe('parseConfig()', () => {
         expect(moderatorHost('@tim.example.com')).toBe('tim.example.com');
     });
 
+    it('takes booleans or minutes for allowEdit and allowDelete', () => {
+        const rules = (general: any) => parseConfig(minimal({ submissionRules: { general } }), {}).groups.g.comments;
+        expect(rules({ allowEdit: 15, allowDelete: true })).toMatchObject({ allowEdit: 15, allowDelete: true });
+        for (const bad of [-1, 1.5, '15', null])
+            expect(() => rules({ allowEdit: bad })).toThrow('allowEdit must be a boolean or a number of minutes');
+    });
+
     it('validates the moderation settings', () => {
         expect(parseConfig(minimal({ moderation: { mode: 'manual' } }), {}).groups.g.moderation.mode).toBe('manual');
         expect(() => parseConfig(minimal({ moderation: { mode: 'llm' } }), {})).toThrow('moderation.mode must be auto, manual or ai');

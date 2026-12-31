@@ -10,7 +10,7 @@ import { processorDeps } from '../lib/processor';
 import { whenIdle } from '../lib/queue';
 import { classifySubmission, matchReaction, orderedCounts, parseReactions } from '../lib/reactions';
 import { clearStatuses } from '../lib/status';
-import { deleteCommentTree, readComments, readPostMeta, readReactions, withGroupLock, writePostMeta } from '../lib/storage';
+import { deleteComment, readComments, readPostMeta, readReactions, withGroupLock, writePostMeta } from '../lib/storage';
 import { BLOG_JSON, BLOG_XML, FeedItemSpec, jsonFeed, rssFeed, testConfig } from './helpers';
 
 const G = 'https://rm.example/groups/twowaves';
@@ -261,7 +261,7 @@ describe('reactions', () => {
             const { guid: c1 } = await bob('c1', 'A comment', postTarget(post));
             await carol('r1', '👍', commentTarget(post, c1));
             await carol('r2', '😂', postTarget(post));
-            await withGroupLock(S, () => deleteCommentTree(S, c1));
+            await withGroupLock(S, () => deleteComment(S, c1));
             expect(await readReactions(S, post)).toEqual({ [post]: { '@carol.example': expect.objectContaining({ emoji: '😂' }) } });
             expect((await readPostMeta(S, post))!.reactions).toEqual({ [post]: { '😂': 1 } });
         });

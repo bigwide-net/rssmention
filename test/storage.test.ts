@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'fs';
 import path from 'path';
 import {
-    addFailedComment, addPublishedComment, appendToLog, deleteCommentTree, deletePost, findInLog, findSource, spaceDir,
+    addFailedComment, addPublishedComment, appendToLog, deleteComment, deletePost, findInLog, findSource, spaceDir,
     listArchives, readComments, readLog, readPostMeta, setSource, StoredItem, updateInLog, withGroupLock, writePostMeta,
 } from '../lib/storage';
 import { testConfig } from './helpers';
@@ -86,19 +86,37 @@ describe('storage', () => {
             expect((await readComments(G, c1)).map(i => i.id)).toEqual([r1]);
         });
 
-        it('deletes a comment with all replies', async () => {
-            await addFailedComment(G, r1, item(`${r1}-eeeee`, 'comment'));
-            expect(await deleteCommentTree(G, c1)).toBe(3);
+        it('leaves stubs for deleted comments with replies, until the last reply is gone', async () => {
+            await addFailedComment(G, r2, item(`${r2}-eeeee`, 'comment'));
+            expect(await deleteComment(G, c1)).toBe(true);
+            expect(await deleteComment(G, c1)).toBe(false);
+            expect(await deleteComment(G, r1)).toBe(true);
+            const [stub] = await readComments(G, post);
+            expect(stub).toMatchObject({ id: c1, content_html: '<p><em>This comment was deleted.</em></p>', authors: [{ name: '[deleted]' }], _rssmention: { deleted: true } });
+            expect((await readComments(G, r1)).map(i => i.id)).toEqual([r2]);
+            expect(await readPostMeta(G, post)).toMatchObject({ counts: { [post]: 2, [c1]: 1, [r1]: 1 }, total: 4 });
+            expect(await findSource(G, 'https://a.example/r1')).toBe(r1);
+
+            expect(await deleteComment(G, r2)).toBe(true);
             expect((await readComments(G, post)).map(i => i.id)).toEqual([c2]);
-            expect(await readComments(G, c1)).toEqual([]);
-            expect(await readComments(G, r1, 'failed')).toEqual([]);
-            expect(await readPostMeta(G, post)).toMatchObject({ counts: { [post]: 1 }, total: 1 });
+            expect([await readComments(G, c1), await readComments(G, r1), await readComments(G, r2, 'failed')]).toEqual([[], [], []]);
+            expect((await readPostMeta(G, post))).toMatchObject({ counts: { [post]: 1 }, total: 1 });
             expect(await findSource(G, 'https://a.example/r1')).toBeUndefined();
             expect(await findSource(G, 'https://a.example/c2')).toBe(c2);
         });
 
-        it('returns 0 for unknown comments', async () => {
-            expect(await deleteCommentTree(G, `${post}-zzzzz`)).toBe(0);
+        it('keeps a stub that has other replies', async () => {
+            const other = `${c1}-fffff`;
+            await addPublishedComment(G, item(other, 'comment'));
+            await deleteComment(G, c1);
+            await deleteComment(G, r2);
+            await deleteComment(G, r1);
+            expect((await readComments(G, post)).map(i => i.id)).toEqual([c1, c2]);
+            expect(await readPostMeta(G, post)).toMatchObject({ counts: { [post]: 2, [c1]: 1 }, total: 3 });
+        });
+
+        it('returns false for unknown comments', async () => {
+            expect(await deleteComment(G, `${post}-zzzzz`)).toBe(false);
         });
 
         it('deletes a post with all comments', async () => {

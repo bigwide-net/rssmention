@@ -4,7 +4,7 @@
 // Posts and comments carry the counts of their reactions (_reactions / rm:reaction).
 import { CommentRules, Config, RSSMENTION_NS, SpaceConfig, SubmissionRules } from './config';
 import { SUBMISSION_ENCRYPTION, takesEncrypted } from './encrypted';
-import { SOURCE_ABOUT, StoredItem } from './storage';
+import { isDeleted, SOURCE_ABOUT, StoredItem } from './storage';
 import { stripXmlInvalid } from './sanitize';
 import { commentUrl, FeedFormat, iconUrl, mentionUrl, tosUrl, withoutFragment } from './urls';
 
@@ -95,10 +95,10 @@ export function submissionsJson(config: Config, space: SpaceConfig, posts = true
     };
 }
 
-// Feed Submissions commenting flags of an item: allowComments of posts, notifyReplies: false of any item.
+// Feed Submissions commenting flags of an item: allowComments of posts, and false on the stubs of deleted comments, notifyReplies: false of any item.
 function commenting(view: ItemView): Record<string, boolean> {
     return {
-        ...(view.allowComments !== undefined ? { allowComments: view.allowComments } : {}),
+        ...(isDeleted(view.item) ? { allowComments: false } : view.allowComments !== undefined ? { allowComments: view.allowComments } : {}),
         ...(view.item._rssmention.notifyReplies === false ? { notifyReplies: false } : {}),
     };
 }

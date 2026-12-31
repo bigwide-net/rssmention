@@ -499,11 +499,52 @@ describe('rssmention API', () => {
             setup({ submissionRules: { general: { allowDelete: true } } });
             const post = await publishPost();
             const c1 = await publishComment('c1', `${G}/posts.json#${post}`);
-            await publishComment('r1', `${G}/comments/${post}/comments.json#${c1}`);
-            sources[BOB] = { status: 200, body: jsonFeed([bobComment('other', `${G}/posts.json#${post}`)]) };
+            const replies = `${G}/comments/${post}/comments.json#${c1}`;
+            const r1 = await publishComment('r1', replies);
+            const gone = { status: 200, body: jsonFeed([bobComment('other', `${G}/posts.json#${post}`)]) };
+            const comments = async () => (await feed(`/groups/twowaves/comments/${post}/comments.json`)).items;
+            sources[BOB] = gone;
             expect((await submit(`${BOB}#c1`, `${G}/posts.json#${post}`)).status).toEqual({ status: 'deleted' });
-            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items).toEqual([]);
+
+            // A stub keeps the reply. It tells nothing of the comment, and takes no answers.
+            const [stub] = await comments();
+            expect(stub).toMatchObject({ id: c1, content_html: '<p><em>This comment was deleted.</em></p>', authors: [{ name: '[deleted]' }], _commenting: { allowComments: false } });
+            expect(stub._source.accounts ?? stub._source.markdown ?? stub.url ?? stub.title).toBeUndefined();
+            expect((await feed(`/groups/twowaves/comments/${post}/${c1}/comments.json`)).items.map((i: any) => i.id)).toEqual([r1]);
+            expect((await feed('/groups/twowaves/posts.json')).items[0]._source.comments).toMatchObject({ count: 1, total: 2 });
+            expect((await comment(`${BOB}#r2`, replies)).status).toBe(400);
+
+            // Deleting it again is fine, publishing it again isn't.
+            expect((await submit(`${BOB}#c1`, `${G}/posts.json#${post}`)).status).toEqual({ status: 'deleted' });
+            sources[BOB] = { status: 200, body: jsonFeed([bobComment('c1', `${G}/posts.json#${post}`)]) };
+            expect((await submit(`${BOB}#c1`, `${G}/posts.json#${post}`)).status.code).toBe('edit-not-allowed');
+
+            // With the last reply, the stub goes too.
+            sources[BOB] = gone;
+            expect((await submit(`${BOB}#r1`, replies)).status).toEqual({ status: 'deleted' });
+            expect(await comments()).toEqual([]);
             expect((await feed('/groups/twowaves/posts.json')).items[0]._source.comments).toMatchObject({ count: 0, total: 0 });
+        });
+
+        it('allows edits and deletes only for the minutes that the rules give', async () => {
+            setup({ submissionRules: { general: { allowEdit: 15, allowDelete: 30 } } });
+            const start = Date.now();
+            time.now = () => new Date(start);
+            const post = await publishPost();
+            const target = `${G}/posts.json#${post}`;
+            expect((await feed('/groups/twowaves/posts.json'))._submissions.policies.comments).toMatchObject({ allowEdit: 15, allowDelete: 30 });
+            await publishComment('c1', target);
+            const published = Date.parse((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0].date_published);
+            const after = async (minutes: number, items: any[]) => {
+                time.now = () => new Date(published + minutes * 60_000);
+                sources[BOB] = { status: 200, body: jsonFeed(items) };
+                return (await submit(`${BOB}#c1`, target)).status;
+            };
+            expect(await after(15, [bobComment('c1', target, { markdown: 'In time' })])).toMatchObject({ status: 'success' });
+            expect(await after(16, [bobComment('c1', target, { markdown: 'Too late' })])).toMatchObject({ code: 'edit-not-allowed', text: expect.stringContaining('too late') });
+            expect(await after(31, [bobComment('other', target)])).toMatchObject({ code: 'item-not-found', text: expect.stringContaining('too late') });
+            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items[0].content_html).toBe('<p>In time</p>');
+            expect(await after(30, [bobComment('other', target)])).toEqual({ status: 'deleted' });
         });
 
         it('does not delete without allowDelete', async () => {
@@ -631,13 +672,16 @@ describe('rssmention API', () => {
             expect((await request(app).put(`/groups/twowaves/admin/items/${post}`).set(auth).send({})).status).toBe(400);
         });
 
-        it('deletes a comment with all replies', async () => {
+        it('deletes a comment, and leaves a stub if it has replies', async () => {
             const post = await publishPost();
             const c1 = await publishComment('c1', `${G}/posts.json#${post}`);
-            await publishComment('r1', `${G}/comments/${post}/comments.json#${c1}`);
+            const r1 = await publishComment('r1', `${G}/comments/${post}/comments.json#${c1}`);
             const c2 = await publishComment('c2', `${G}/posts.json#${post}`);
             const res = await request(app).delete(`/groups/twowaves/admin/items/${c1}`).set(auth);
-            expect(res.body).toEqual({ guid: c1, deleted: 2 });
+            expect(res.body).toEqual({ guid: c1, deleted: 1 });
+            expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items.map((i: any) => [i.id, i.authors[0].name])).toEqual([[c1, '[deleted]'], [c2, 'Bob']]);
+            expect((await request(app).delete(`/groups/twowaves/admin/items/${c1}`).set(auth)).status).toBe(404);
+            expect((await request(app).delete(`/groups/twowaves/admin/items/${r1}`).set(auth)).body).toEqual({ guid: r1, deleted: 1 });
             expect((await feed(`/groups/twowaves/comments/${post}/comments.json`)).items.map((i: any) => i.id)).toEqual([c2]);
             expect((await request(app).get(`/groups/twowaves/comments/${post}/${c1}/comments.json`)).status).toBe(404);
             expect((await feed('/groups/twowaves/posts.json')).items[0]._source.comments).toMatchObject({ count: 1, total: 1 });

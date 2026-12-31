@@ -26,11 +26,19 @@ export interface SubmissionRules {
     allowCards: boolean;
     requireSocialSpec: boolean;
     title: TitleRule;
-    allowEdit: boolean;
-    allowDelete: boolean;
+    // Whether authors can change or delete what they submitted: always, never, or for this many minutes after it was published.
+    allowEdit: TimedRule;
+    allowDelete: TimedRule;
     // posts of groups only: only the group's moderators (and the global ones) may post (Feed Submissions restricted).
     restricted?: boolean;
 }
+
+/** Feed Submissions allowEdit and allowDelete: true, false, or a number of minutes after publication (0: never). */
+export type TimedRule = boolean | number;
+
+/** Whether the rule allows a change at `now` to an item published at `published` (undefined: not published yet). */
+export const allowsChange = (rule: TimedRule, published: string | undefined, now: Date): boolean =>
+    typeof rule == 'boolean' ? rule : !!rule && (!published || now.getTime() <= Date.parse(published) + rule * 60_000);
 
 export interface CommentRules extends SubmissionRules {
     // Max comments on one post, on all levels (Feed Submissions commentLimit).
@@ -324,7 +332,8 @@ const COMMENT_DEFAULTS = { commentLimit: 1000, maxDepth: 5 };
 const FEED_COMMENT_DEFAULTS: Partial<CommentRules> = { ...COMMENT_DEFAULTS, title: 'none', requireSocialSpec: true };
 
 const BOOLEAN_RULES = ['urlAutoLinking', 'allowStyle', 'allowLinks', 'allowCode', 'allowQuote', 'allowImages', 'allowTables',
-    'allowLists', 'allowHeadlines', 'allowCards', 'requireSocialSpec', 'allowEdit', 'allowDelete', 'restricted'];
+    'allowLists', 'allowHeadlines', 'allowCards', 'requireSocialSpec', 'restricted'];
+const TIMED_RULES = ['allowEdit', 'allowDelete'];
 const NUMBER_RULES = ['minLength', 'maxLength', 'commentLimit', 'maxDepth'];
 
 export class ConfigError extends Error {}
@@ -336,6 +345,9 @@ function checkRules(where: string, rules: any): Partial<CommentRules> {
     for (const [key, value] of Object.entries(rules)) {
         if (BOOLEAN_RULES.includes(key)) {
             if (typeof value != 'boolean') throw new ConfigError(`${where}.${key} must be a boolean`);
+        } else if (TIMED_RULES.includes(key)) {
+            if (typeof value != 'boolean' && !(Number.isSafeInteger(value) && (value as number) >= 0))
+                throw new ConfigError(`${where}.${key} must be a boolean or a number of minutes`);
         } else if (NUMBER_RULES.includes(key)) {
             if (typeof value != 'number' || !Number.isInteger(value) || value < 0) throw new ConfigError(`${where}.${key} must be a non-negative integer`);
             if (key == 'maxDepth' && value > MAX_DEPTH) throw new ConfigError(`${where}.maxDepth may be at most ${MAX_DEPTH}`);

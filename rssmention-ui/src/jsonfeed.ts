@@ -61,8 +61,9 @@ export interface JsonFeedItem {
 export interface Policies {
     title?: 'none' | 'optional' | 'required';
     maxDepth?: number;
-    allowEdit?: boolean;
-    allowDelete?: boolean;
+    /** Always, never, or for this many minutes after publication. */
+    allowEdit?: boolean | number;
+    allowDelete?: boolean | number;
     requireSocialSpec?: boolean;
     /** Comment HTML: whether bare URLs in the text become links. */
     urlAutoLinking?: boolean;

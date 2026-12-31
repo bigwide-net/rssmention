@@ -77,7 +77,7 @@ const fallbackLine = (text: string, url?: string) =>
     `<p class="without-extension-actions"><small>${url ? `<a href="${escapeHtml(url)}">${escapeHtml(text)}</a>` : escapeHtml(text)}</small></p>`;
 
 type Kind = keyof typeof KIND_LABELS;
-const REMOVED = { post: 'post and all replies to it', comment: 'comment and all replies to it', mention: 'mention' };
+const REMOVED = { post: 'post and all replies to it', comment: 'comment', mention: 'mention' };
 
 // The dialog that asks for the reason of rejecting (`kind` undefined) or of removing a published `kind`.
 function reasonDialog(config: Config, space: SpaceConfig, kind?: Kind) {

@@ -9,7 +9,7 @@ import { approveSubmission, dismissReview, rejectSubmission } from '../lib/proce
 import { authenticateBearer, IncomingHttpRequest, time } from '../lib/server-common';
 import { checkBoolean, checkExternalGuid, checkGuid, checkOptionalLine, checkOptionalPositiveInt, checkPathName, checkPostGuid, checkText } from '../lib/params';
 import {
-    deleteCommentTree, deleteMention, deletePost, findComment, findMention, findPublishedPost, listArchives, readComments, readLog,
+    deleteComment, deleteMention, deletePost, findComment, findMention, findPublishedPost, listArchives, readComments, readLog,
     readMentions, readPostMeta, readQueue, StoredItem, updateComment, updatePublishedPost, withGroupLock, writePostMeta,
 } from '../lib/storage';
 import { getSpace } from './mention';
@@ -115,7 +115,7 @@ export async function replaceItemHandler(_log: LogContext, event: IncomingHttpRe
     return { guid, replaced: true };
 }
 
-// DELETE /groups/:group/admin/items/:guid — deletes a post, comment (with all replies) or mention.
+// DELETE /groups/:group/admin/items/:guid — deletes a post (with all comments), comment (leaving a stub if it has replies) or mention.
 export async function deleteItemHandler(_log: LogContext, event: IncomingHttpRequest) {
     const space = authenticate(event);
     const guid = checkGuid(event.pathParameters.guid, 'item');
@@ -124,8 +124,10 @@ export async function deleteItemHandler(_log: LogContext, event: IncomingHttpReq
         if (!item) throw new NotFoundError('Item not found');
         if (item._rssmention.kind == 'mention')
             return { guid, deleted: await deleteMention(space.path, guid) ? 1 : 0 };
-        if (parentGuidOf(guid))
-            return { guid, deleted: await deleteCommentTree(space.path, guid) };
+        if (parentGuidOf(guid)) {
+            if (!await deleteComment(space.path, guid)) throw new NotFoundError('The comment was deleted already');
+            return { guid, deleted: 1 };
+        }
         const meta = await readPostMeta(space.path, guid);
         await deletePost(space.path, guid);
         return { guid, deleted: 1 + (meta?.total ?? 0) };

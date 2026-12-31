@@ -702,7 +702,7 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
 | `GET …/admin/(failed\|published)[?archive=n]` | logs with internal data (`published`: groups only) |
 | `GET …/admin/items/<guid>` | a published post, comment or mention, its post metadata, and failed replies |
 | `PUT …/admin/items/<guid>` `{title?, text}` | replaces a post or comment; the author becomes "Admin" |
-| `DELETE …/admin/items/<guid>` | deletes a post or comment and all replies to it, or a mention |
+| `DELETE …/admin/items/<guid>` | deletes a post with all comments, a comment (one with replies leaves a stub), or a mention |
 | `POST …/admin/items/<guid>/approve` | publishes a submission from the moderation queue |
 | `POST …/admin/items/<guid>/reject` `{reason?}` | rejects a submission from the moderation queue, or removes a published item under review |
 | `POST …/admin/items/<guid>/dismiss` | keeps a published item under review |
@@ -737,13 +737,21 @@ Admin endpoints need the header `Authorization: Bearer <adminToken>`:
 - `_commenting.notifyReplies: false` (RSS: `<rm:commenting><rm:notifyReplies>false</rm:notifyReplies></rm:commenting>`)
   says that the author doesn't want reply mentions for the item. It is republished, and rssmention sends
   no reply mentions for replies to the item.
-- Re-sending the same source updates the item if `allowEdit` is set. If `allowDelete` is set and the
+- `allowEdit` and `allowDelete` are `true` (always), `false` (never, the default), or a number of minutes after the
+  publication (`date_published`) of the item, e.g. `allowEdit: 15`. Later changes are refused, and the item stays as
+  it is. The limits don't apply to a submission that still waits for a moderator, nor to moderators.
+- Re-sending the same source updates the item if `allowEdit` allows it. If `allowDelete` allows it and the
   feed answers 410, or the item is no longer in the feed or its pages, the item is deleted. A 404, or
   any other error, deletes nothing (Feed Submissions: a broken site must not delete comments, and authors may remove
   old feeds). If rssmention gives up before the last page, the item is not deleted. Mentions can always be
   updated and deleted, and a 404 withdraws them too (Mentions).
+- A deleted comment with replies is replaced with a stub: "This comment was deleted." by "[deleted]", with the same
+  guid and date, and `allowComments: false`. The replies stay, and their authors can still edit and delete them. The stub
+  counts as a comment, takes no replies or reactions, and can't be turned into a comment again. It disappears with its
+  last reply. It doesn't matter whether the author, a moderator or the admin deletes the comment. Deleting a post
+  deletes all its comments.
 - A re-sent source that changes nothing but `notifyReplies` is always accepted, even without `allowEdit`,
-  and is not moderated again. Without `allowEdit`, any other change fails with `edit-not-allowed` on the
+  and is not moderated again. If `allowEdit` doesn't allow it, any other change fails with `edit-not-allowed` on the
   status page.
 
 Synchronous checks (URL syntax, target exists, comments allowed, limits, depth) answer with 400. If the

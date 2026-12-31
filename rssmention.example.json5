@@ -43,8 +43,8 @@
                     allowCards: false, // share, quote and link cards of other posts (default false)
                     requireSocialSpec: true, // the socialspec account must have the host name of the source feed
                     title: 'allowed', // allowed | required | none
-                    allowEdit: false, // re-sending a webmention updates the item
-                    allowDelete: false, // re-sending after the item/feed is gone (404/410) deletes it
+                    allowEdit: false, // re-sending a webmention updates the item: true, false, or for how many minutes after publication
+                    allowDelete: false, // re-sending after the item is gone from the feed (or 410) deletes it: true, false or minutes
                 },
                 posts: { // special rules for posts, overrides general. posts: false accepts no new posts
                     title: 'required',
