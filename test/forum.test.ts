@@ -90,6 +90,11 @@ describe('forums', () => {
             [[{ host: 'f.example', name: 'F', links: [{ profile: 'x.example', label: 'X' }] }], /links\[0\]: unknown key label/],
             [[{ host: 'f.example', name: 'F', links: [{ profile: 'x.example' }, { profile: 'https://X.example/' }] }], /links: x.example is listed twice/],
             [[{ host: 'f.example', name: 'F', links: [{ url: 'https://x.example' }, { url: 'https://x.example/' }] }], /https:\/\/x.example\/ is listed twice/],
+            [[{ host: 'f.example', name: 'F', backup: 5 }], /backup must be a non-empty string/],
+            [[{ host: 'f.example', name: 'F', backup: 'backup.json' }], /backup must be an absolute/],
+            [[{ host: 'f.example', name: 'F', backup: 'http://b.example/f.json' }], /backup must be an https URL/],
+            [[{ host: 'f.example', name: 'F', backup: 'https://www.f.example/b.json' }], /must be on another domain/],
+            [[{ host: 'f.example', name: 'F', backup: ['https://b.example/f.json', 'https://B.example/f.json'] }], /listed twice/],
             [{ host: 'f.example', name: 'F' }, /forums must be an array/],
         ])('rejects %j', (forums, message) => {
             expect(() => parse(forums)).toThrow(ConfigError);
@@ -126,6 +131,14 @@ describe('forums', () => {
             ]);
             expect(plain.banner).toBeUndefined();
             expect(plain.links).toEqual([]);
+        });
+
+        it('reads one backup URL or several', () => {
+            const backups = (backup?: unknown) => parse([{ host: 'f.example', name: 'F', backup }]).forums[0].backups;
+            expect(backups()).toEqual([]);
+            // Another domain that only ends alike.
+            expect(backups('https://notf.example/b.json')).toEqual(['https://notf.example/b.json']);
+            expect(backups(['https://B.example/f.json', 'https://c.example/f.json'])).toEqual(['https://b.example/f.json', 'https://c.example/f.json']);
         });
 
         it('says that forum is now forums', () => {
@@ -254,6 +267,12 @@ describe('forums', () => {
             expect(banner.headers['content-security-policy']).toBe('sandbox');
             expect(Buffer.compare(banner.body, PNG)).toBe(0);
             await request(app()).get('/banner.png').set('Host', 'a.example').expect(404);
+        });
+
+        it('links the backup files in host-meta.json', async () => {
+            setConfig(parse([{ host: 'a.example', name: 'Forum A', backup: 'https://a.github.example/backup.json' }]));
+            const res = await hostMeta({ Host: 'a.example' }).expect(200);
+            expect(res.body.links.at(-1)).toEqual({ rel: 'https://bigwide.net/ns/backup', type: 'application/json', href: 'https://a.github.example/backup.json' });
         });
 
         it('serves each forum\'s home page and avatar', async () => {

@@ -19,6 +19,8 @@ export const PAGES_REL = NS + 'pages';
 // The places the site wants its visitors to find (Site Profiles "Links"): web pages and the profiles of other domains.
 export const WEB_LINK_REL = NS + 'web-link';
 export const PROFILE_LINK_REL = NS + 'profile-link';
+// The backup files that lead readers to the site's new domain, should it lose this one (Site Profiles).
+export const BACKUP_REL = NS + 'backup';
 export const HOMEPAGE_PROP = NS + 'webpup-homepage';
 export const ACCESS_PROP = NS + 'access';
 // What kind of site the host is (Site Profiles "Profile types"): a forum's is `forum`.
@@ -113,7 +115,8 @@ export function hostMeta(forum: ForumConfig, origin: string) {
     if (forum.homepage)
         links.push({ rel: PAGES_REL, type: 'text/markdown', href: `${origin}/index.md`, properties: { [HOMEPAGE_PROP]: 'true' } });
     links.push(...forum.links.map(({ kind, href, title }) =>
-        ({ rel: kind == 'web' ? WEB_LINK_REL : PROFILE_LINK_REL, href, ...title && { titles: { default: title } } })));
+        ({ rel: kind == 'web' ? WEB_LINK_REL : PROFILE_LINK_REL, href, ...title && { titles: { default: title } } })),
+        ...forum.backups.map(href => ({ rel: BACKUP_REL, type: 'application/json', href })));
     return { properties, links };
 }
 

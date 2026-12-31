@@ -357,6 +357,7 @@ are read at startup. On each forum's host, rssmention serves:
   `https://bigwide.net/ns/profile-link` (`https://<domain>/`) and `https://bigwide.net/ns/web-link`, with the
   title as the label (`titles.default`). A web page and a profile may share a domain, e.g. a profile link to
   `example.com` and a web link to `https://example.com/`.
+  At the end, the forum's [backup files](#a-forums-backup) (`https://bigwide.net/ns/backup`).
 - `/index.md`: the home page, if configured.
 - `/.well-known/about.md`: the site's profile ([AboutSpec](https://aboutspec.org)), if configured (`about`).
 - `/icon.<ext>`: the avatar, with the extension of its file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`).
@@ -364,6 +365,29 @@ are read at startup. On each forum's host, rssmention serves:
 
 The feeds stay at `baseUrl`; only these files are on the forum's host, unless its groups have the forum's host as their
 own [`baseUrl`](#a-groups-own-host).
+
+<a id="a-forums-backup"></a>
+**A backup of the domain.** If you ever lose the forum's domain, a backup file leads its readers to the new one
+([Site Profiles](https://github.com/bigwide-net/RFCs/blob/main/Identity-and-Access/Site-Profiles.md#moving-to-another-domain)).
+Put this file on a host that doesn't depend on the domain, e.g. GitHub Pages:
+
+```json
+{
+  "subject": "https://forum.example.com/",
+  "links": [{ "rel": "https://bigwide.net/ns/primary", "href": "https://forum.example.com/" }]
+}
+```
+
+and name its https URL in the forum's config, or an array of several:
+
+```json5
+{ host: "forum.example.com", name: "Example Forum", backup: "https://example.github.io/forum-backup.json" },
+```
+
+Readers remember the URL once they have seen it in `host-meta.json`, so set it up while the domain works. After a
+loss, change `href` in the file to the new domain, whose `host-meta.json` must link the old one as
+`https://bigwide.net/ns/former-profile`. rssmention can't add that link yet. Whoever can change the file can
+offer your readers another domain, so protect it like the forum itself.
 
 **The web interface.** [rssmention-ui](rssmention-ui/README.md), in `rssmention-ui/`, is a single-page website
 that shows a forum from its `host-meta.json`: the boards, their posts and archives, and each post's comment

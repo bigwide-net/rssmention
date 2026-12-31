@@ -200,6 +200,9 @@ export interface ForumConfig {
     theme?: string;
     // the places the forum wants its visitors to find (Site Profiles links), in their order
     links: ForumLink[];
+    // the forum's backup files on other hosts, which lead readers to its new domain if this one is lost (Site Profiles
+    // "Moving to another domain")
+    backups: string[];
 }
 
 /** A link of a forum's profile (Site Profiles "Links"): a web page (`web-link`) or the profile of another domain
@@ -721,7 +724,7 @@ export function forumHost(host: string): string | undefined {
 function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>, baseDir: string): ForumConfig {
     if (!isPlainObject(raw)) throw new ConfigError(`${where} must be an object`);
     for (const key of Object.keys(raw))
-        if (!['host', 'name', 'description', 'avatar', 'banner', 'homepage', 'about', 'groups', 'theme', 'links'].includes(key))
+        if (!['host', 'name', 'description', 'avatar', 'banner', 'homepage', 'about', 'groups', 'theme', 'links', 'backup'].includes(key))
             throw new ConfigError(`${where}: unknown key ${key}`);
     const host = forumHost(requireString(`${where}.host`, raw.host)!);
     if (!host) throw new ConfigError(`${where}.host must be a host name, e.g. "forum.example.com", or "*" for all others`);
@@ -754,7 +757,23 @@ function parseForum(where: string, raw: any, groups: Record<string, SpaceConfig>
         groups: ids,
         ...(themeFile ? { theme: readConfigFile(`${where}.theme`, themeFile, baseDir).toString('utf8') } : {}),
         links: parseForumLinks(`${where}.links`, raw.links),
+        backups: parseBackup(`${where}.backup`, raw.backup, host),
     };
+}
+
+// The URL of the forum's backup file, or an array of them. A file on the forum's own domain would be lost with it.
+function parseBackup(where: string, raw: any, host: string): string[] {
+    if (raw === undefined) return [];
+    const urls = (Array.isArray(raw) ? raw : [raw]).map(value => {
+        const url = new URL(parseHttpUrl(where, value));
+        if (url.protocol != 'https:' || url.username || url.password || url.hash)
+            throw new ConfigError(`${where} must be an https URL without user name, password or #`);
+        if (`.${url.hostname.replace(/\.$/, '')}`.endsWith(`.${host}`))
+            throw new ConfigError(`${where} must be on another domain than the forum: on ${host}, it would be lost with it`);
+        return url.href;
+    });
+    if (new Set(urls).size < urls.length) throw new ConfigError(`${where}: a URL is listed twice`);
+    return urls;
 }
 
 // An absolute http(s) URL, normalized.

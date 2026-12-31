@@ -103,6 +103,8 @@
             //     { profile: "twowavesandadot.blog", title: "Run by" }, // another domain's profile; title: a label in front of the domain
             //     { url: "https://twowavesandadot.blog/rules.html", title: "Rules" }, // a web page; title: the link's text (default: the URL)
             // ],
+            // backup: "https://twowaves.github.io/forum-backup.json", // optional: a file on another domain that leads readers to the
+            //                                                         // forum's new domain if this one is lost (see README); or an array
         },
     ],
 
